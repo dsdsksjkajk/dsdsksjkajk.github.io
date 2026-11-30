@@ -61,6 +61,16 @@
     "Glow Lure": {"rows":["......L.....","......L.....","......L.....","......L.....","....ooLo....","...oGGGGo...","..oGZZZZGo..",".oGZZWZZZGo.",".oGZWZZZZGo.","oGBBBBBBBBGo","oGBBBBBBBBGo","oGBBBBBZBBGo",".oGBBBBBZGo.",".oGBBBBBBGo.","..oGBBBBGo..","...oGGGGo...","....ooKo....",".....oKo....","....ooKoo...","...oKoKoKo..","....oKoKo...",".....o.o...."],"pal":{"o":"#3a2a08","L":"#d8e2e6","K":"#9aa5ad","G":"#fff4a3","B":"#f0c23a","Z":"#ffe07a","W":"#ffffff"},"glow":true},
     "Chest": {"rows":["...oooooooooooooooooo...","..oLYLLLLLLLLLLLLLLYLo..",".oLLYLLLLLLLLLLLLLLYLLo.",".oBBYBBBBBBBBBBBBBBYBBo.",".oBBYBBBBBBBBBBBBBBYBBo.","oBBBYBBBBBGYYYBBBBBYBBBo","oKKKYKKKKKYYYYKKKKKYKKKo","oBBBYBBBBBYKKYBBBBBYBBBo","oBBBYBBBBBYKYYBBBBBYBBBo","oBBBYBBBBBYYYYBBBBBYBBBo","oBBBYBBBBBBBBBBBBBBYBBBo","oBBBYBBBBBBBBBBBBBBYBBBo","oBDBYBDBBBDBBBDBBBDYBBBo","oBBBYBBBBBBBBBBBBBBYBBBo","oBBBYBBBBBBBBBBBBBBYBBBo","oBBBYBBBBBBBBBBBBBBYBBBo","oDDDYDDDDDDDDDDDDDDYDDDo","oDDDYDDDDDDDDDDDDDDYDDDo",".oooooooooooooooooooooo."],"pal":{"o":"#2a1608","B":"#8a5a2e","L":"#a8743e","D":"#6a4220","K":"#3a2210","Y":"#f0c23a","G":"#fff4a3"}},
     "Present": {"rows":[".......o......o.......","......oYo....oYo......",".....oYoYo..oYoYo.....",".....oYooYooYooYo.....",".ooooooYYYyyYYYoooooo.","opppppppppYypppppppppo","oPPPPPPPPPYyPPPPPPPPPo","oYYYYYYYYYYYYYYYYYYYYo","oPPPPPPPPPYyPPPPPPPPPo",".orrRRRRRRYyRRRRRRRRo.",".orrRRRRRRYyRRRRRRRRo.",".orrRRRRRRYyRRRRSRRRo.",".orrRSRRRRYyRRRRRRRRo.",".orrRRRRRRYyRRRRRRRRo.",".orrRRRRRRYyRRRRRRRRo.",".orrRRRRRRYyRRRRRRRRo.",".orrRRRRRRYyRRRSRRRRo.",".orrRRRRRRYyRRRRRRRRo.",".orrRRRSRRYyRRRRRRRRo.",".orrRRRRRRYyRRRRRRRRo.",".orrRRRRRRYyRRRRRRRRo.","..oooooooooooooooooo.."],"pal":{"o":"#2a0a0c","R":"#d8343a","r":"#b02428","P":"#e8484c","p":"#f06a6c","Y":"#f0c23a","y":"#c48f18","S":"#f6c8c8"}},
+    // ---- Christmas ----
+    "Gingerbread Guppy": {"rows":["..............o.............","............ooFoo...........","..oo......ooFFFFFoooooooo...",".oFFo...ooLLLLLLLLLLLLLLLo..","offWfo.oBBWWBBWWBBWWBBBWWBo.","FFFFWFoBBWBBWWBBWWBBWWBWEBo.","fffWffBBBBBBBBBBBBBBBBBBBBo.","FFFFWFoBBBBBRRBBBBBBBBBBBBMo","offWfo.oYYYYYYYYGGYYYYYYYMo.",".oFFo...ooYYYYYYYYYYYYYYoo..","..oo......oooFFFoooooooo....",".............oFo............","..............o............."],"pal":{"o":"#3a1e0c","F":"#b8743a","f":"#94582a","L":"#d89a58","B":"#c07c3e","Y":"#d89a58","W":"#fff7ee","R":"#e0434a","G":"#4caf5a","E":"#2a1408","M":"#5a2e12"}},
+    "Candy Cane Eel": {"rows":["............oooooooooooooooooooo....ooooooo...","...o..ooooooWHRRHWWHRRHWWHRRHWWHooooWWWWWWWo..",".ooFooWWWRRRWWWRRRWWWRRRWWWRRRWWWRRRWWWWWWEWo.","oFFFRRRWWWRRRWWWRRRWWWRRRWWWRRRWWWRRRWWWWEEWo.","oFFFWRRRWWWRRRWWWRRRWWWRRRWWWRRRWWWRRWWWWWWWo.",".ooFoorrrwwwrrrwwwrrrwwwrrrwwwrrrwwwrwwwwwwMMo","...o..ooFFFFwrrrwwwrrrwwwrrrwwwrFFoooowwwoooo.","........oFFFFFFFFFFFFFFFFFFFFFFFFo....ooo.....",".........oooooooooooooooooooooooo............."],"pal":{"o":"#3a0c10","F":"#3f9a52","W":"#fbf4f0","w":"#e2d6d2","R":"#d6303a","r":"#a8202a","H":"#ffffff","E":"#0b1b22","M":"#5a1a20"}},
+    "Reindeer Ray": {"rows":["..............A.............A.............",".............AaA...........AaA............","..............aA...A...A...Aa.............",".............AAaA.A.....A.AaAA............","...............AA.........AA..............","................aA.ooo...Aa...............","................aAoLNNoo.Aa...............",".............oooLaALNNLLAaoo..............","...........ooLLLLLWLLLLLWLLLooo...........",".........ooLLLLLLLELLLLLELLLLLLoo.........","........oBBBBBBBBBBBBBBBBBBBBBBBBo........","......ooBBBBBBBBBBBBBBBBBBBBBBBBBBoo......","....ooBBBBBBBSBBBBBBBBBBBBBBBSBBBBBBoo....","...oBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBo...",".ooBBBBBBBBBBBBBBBBBBSBBBBBBBBBBBBBBBBBoo.","oBBBBBBBBSBBBBBBBBBBBBBBBBBBBBBBBSBBBBBBBo",".ooDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDoo.","...oooooDDDDDDDDDDMMMDMMMDDDDDDDDDooooo...","........oooooDDDDDDDDDDDDDDDDooooo........",".............ooooDDDDDDDDoooo.............",".................oooDDDoo.................","....................oDo...................","....................oDo...................","....................oDo...................","....................oDo...................","....................oDo...................","....................oDo...................","....................oDo..................."],"pal":{"o":"#1e1008","L":"#a8744a","B":"#8a5a36","D":"#6e4428","A":"#e6d2a6","a":"#b89a6a","N":"#e8343a","E":"#0b1b22","W":"#ffffff","S":"#f2e6d2","M":"#4a2c18"}},
+    "Yule Narwhal": {"rows":[".................................o.o.o......................","................................oHoHoHo...................oo","..o...............ooooooooooooooooHoHoooo..............oooTT",".oBo...........oooLLLLLLLLLLLLLLLLRRoLLLLooo........oooTGGoo",".oBBo........ooLLLLLLLLLLLLLLLLLLLLRLLLLLLLLo....oooGGTooo..","..oBBo......oLLLLLLSLLLLLLLLLSLLLLLLLLLLLLLLLooooGTTooo.....","..oBBBoo...oBBSBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBTTGTGGo.......","..oBBBBBoooBBBBBBBBBBBBBSBBBBBBBBSBBBBBBBWEBBBGGTooo........","...oBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBEEBBBooo...........","...oBBBBBBBBBBBBBBBBBBSBBBBBBBBBBBBBBBBBBBBBBBo.............","...oBBBBBBBBBBBBBSBBBBBBBBBBBBBBBBBBBBBBBBBBBBo.............","..oBBBBBBBBBBBBBBBBBBBBBBBBBBBBBYYYYYYYYYYYYYYo.............","..oBBBBoooooYYYYYYYYYYYYYYYYYYYYYYYYYYYYMMMMMMo.............",".oBBBoo.....oYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYYoo..............",".oBBo........ooYYYYYYYYYYYYYYYYYYYYYYYYYYYYo................","oBoo...........oooYYYYYYYYYDDDDYYYooooooooo.................",".o................ooooooooDDDDoooo..........................","........................oDDDDo..............................",".........................oooo..............................."],"pal":{"o":"#0e1a26","B":"#5e7f9e","D":"#4a6886","L":"#7f9fbc","Y":"#d4e2ee","S":"#a8c0d6","T":"#f2e6b8","G":"#c9b06a","E":"#0b1b22","W":"#ffffff","M":"#24384c","H":"#3f9a52","R":"#e0343a"}},
+    "Santa Claws": {"rows":[".................oooooo.............","................oRRRRRRoo...........","...............oRRRrRRRRRo..........","..............oRRrRRRRRRRRoo........",".............oRRRRRRRRRRRRRHo.......",".............oRRRRRRRRRRoooHHo......","............oRRRRRRRRRRo.oHHHo......","...........oHHHHHHHHHHHHo.ooo.......","....o.....oHHHHHHHHHHHHHHo....o.....","..ooLo.o...oooooooooooooo...ooLooo..",".oLLLooLo.....ooo...ooo....oLLooLLo.","oLLLLoLLLo...oWWWo.oWWWo..oLLLLoLLLo","oLLLLoLLLo...oWEEo.oWEEo..oLLLLoLLLo","oBBBBBBBBo....oDo...oDo...oBBBBBBBBo","oBBBBBBBBo...ooDoooooDo...oBBBBBBBBo","oBBBBBBBBo.ooLLLLLLLLLLoo.oBBBBBBBBo","oDDDDDDDDooLLLLLLLLLLLLLLooDDDDDDDDo",".oDDDDDDoBBBBBBBBBBBBBBBBBBBDDDDDDo.","..ooDDoo.oBBBBBBBBBBBBBBBBooooDDoo..","....oo..oBBBBBBBBBBBBBBBBBBo..oo....","........oBBBBBBBBBBBBBBBBBBo........","........oBBBBBBBBBBBBBBBBBBo........",".......ooDBBBBBBBBBBBBBBBBDDoo......","......oDDDDDDDDDDDDDDDDDDDoDDDo.....",".....oDDDooDWWWWWWWWWWWWWo.oDDDo....","....oDDoo..ooWDWDWDWDWDWo...ooDDo...","...oDoo......ooooooooooo......ooDo..","....o...........................o..."],"pal":{"o":"#2a0806","L":"#f06a4a","B":"#d8442e","D":"#a8301f","W":"#ffffff","E":"#0b1b22","R":"#d6262e","r":"#f05a5a","H":"#f6f6f2"}},
+    "String of Fairy Lights": {"rows":["............KKKKK............","..........KK.oCo.KK..........",".........KCo.oGo.oCK.........","KK.....KKoBooWGGooRoKK.....K.","..KKKKK.oWBBoGGGoWRRo.KKKKK..",".oCo.oCooBBBooGooRRRooCo.oCo.",".oRo.oYo.oBo..o..oRo.oYo.oBo.","oWRRoWYYo.o.......o.oWYYoWBBo","oRRRoYYYo...........oYYYoBBBo",".oRo.oYo.............oYo.oBo.","..o...o...............o...o.."],"pal":{"o":"#14200e","K":"#2e5a2a","C":"#8a9aa0","R":"#ff5a5a","Y":"#ffe066","B":"#66b8ff","G":"#7aec7a","W":"#ffffff"},"glow":true},
+    "Santa Hat": {"rows":["...........ooo.........","..........oRDDooo......",".........oRRDDDDDo.....","........oRRRDDDDDDo....",".......oRRRRDDDDDDDo...","......oRRRrRDDDDDDDDo..",".....oRRRRRRDDDoDDDo...",".....oRRRRRRDDDooDoWo..","....oRRRrRRRDDDo.oWWWo.","...oRRRRRRRRDDDooWWWWWo","...oRRRrRRRRDDo..ooWwwo","..oRRRRRRRRRDDo....ooo.","..oRRRRRRRRRDDo........",".oRRRRRRRRRRDDooo......","oWWWWWWWWWWWWWWWWo.....","oWWWWWWWWWWWWWWWWo.....","owwwwwwwwwwwwwwwwo.....",".oooooooooooooooo......"],"pal":{"o":"#2a0608","R":"#d6262e","D":"#a81c22","r":"#f05a5a","W":"#ffffff","w":"#d8dce0"}},
+    "Ornament": {"rows":["......oYYo......",".....oYooYo.....",".....oYYyyo.....",".....oYYyyo.....","...ooLLLLBBoo...","..oLLLLLLBBBBo..",".oLLLWLLLBBBBBo.",".oLLWWLLLBBBBBo.","oBBBWBBBBBBBBBBo","oBBBBBBBBBBBBBBo","oBYYYYYYYYYYYYYo","oBByByByByByByBo","oBBBBBBBBBBBBBBo",".oDDDDDDDDDDDDo.",".oDDDDDDDDDDDDo.","..oDDDDDDDDDDo..","...ooDDDDDDoo...",".....oooooo....."],"pal":{"o":"#2a0608","Y":"#f0c23a","y":"#c48f18","L":"#f05a5a","B":"#d6262e","D":"#a81c22","W":"#ffffff"},"glow":true},
+    "Christmas Tree": {"rows":["..................................","..................................","..................................","................oo................","...............oLDo...............","..............oLGGDo..............",".............oLLGGDDo.............",".............oLLGGDDo.............","............oLLLGGGDDo............","...........oLLLGGGGDDDo...........","..........oLLLLGGGGDDDDo..........","..........oLLLLLGGDDDDDo..........",".........oLLLLLLGGGDDDDDo.........","........oLLLLLLGGGGDDDDDDo........",".......oLDLLLLLGGGGDDDDDDDo.......","........oooLLLLGGGGGDDDooo........",".........oLLLLLGGGGGDDDDo.........","........oLLLLLGGGGGGDDDDDo........","........oLLLLLGGGGGGGDDDDo........",".......oLLLLLLLGGGGDDDDDDDo.......","......oLLLLLLLLGGGGGDDDDDDDo......",".....oLLLLLLLLLGGGGGDDDDDDDDo.....",".....oLLLLLLLLGGGGGGDDDDDDDDo.....","....oLDLLLLLLLGGGGGGGDDDDDDDDo....",".....oooLLLLLLGGGGGGGDDDDDooo.....","......oLLLLLLLGGGGGGGDDDDDDo......","......oLLLLLLGGGGGGGGGDDDDDo......",".....oLLLLLLLGGGGGGGGGDDDDDDo.....","....oLLLLLLLLGGGGGGGGGDDDDDDDo....","...oLLLLLLLLLGGGGGGGGGGDDDDDDDo...","...oLLLLLLLLGGGGGGGGGGGDDDDDDDo...","..oLLLLLLLLLGGGGGGGGGGGDDDDDDDDo..",".oLLLLLLLLLLGGGGGGGGGGGGDDDDDDDDo.","oLLDLLDLLDLLDGGDGGDGGDGGDDDDDDDDDo",".ooooooooooooooTTttoooooooooooooo.","..............oTTtto..............","..........oooooTTttooooo..........",".........oQQQQQQQQQQQQQQo.........","..........oPPPPPPppppppo..........","...........oPPPPPpppppo...........","...........oPPPPPpppppo...........","...........oPPPPPpppppo...........","...........oPPPPPpppppo...........","............oooooooooo............"],"pal":{"o":"#0c2414","L":"#4fae5a","G":"#2f8a44","D":"#1f6634","T":"#8a5a36","t":"#6a4226","P":"#d6303a","p":"#a8202a","Q":"#f0c23a"}},
   };
   const SIL = "rgb(24,52,63)", SIL_EDGE = "rgb(10,28,36)";
   function toSVG(name, { silhouette = false, title = "" } = {}) {
@@ -87,5 +97,72 @@
   }
   const size = (name) => (ART[name] ? { w: ART[name].rows[0].length, h: ART[name].rows.length } : null);
   // res: sprite pixels per "design pixel", so pages keep roughly the same on-screen sizes
-  window.SPRITES = { svg: toSVG, size, res: 2, has: (n) => !!ART[n], names: Object.keys(ART) };
+  // A decorated Christmas tree for the aquarium: `hung` Ornaments become baubles on the branches
+  // (spread out, same spots every time), lights twinkle from 50, a star from 100, golden from 300.
+  function tree(hung, { title = "" } = {}) {
+    const base = ART["Christmas Tree"];
+    const grid = base.rows.map((r) => r.split(""));
+    const H = grid.length, W = grid[0].length;
+    const green = (x, y) => y >= 0 && y < H && x >= 0 && x < W && "LGD".includes(grid[y][x]);
+    // inner branch pixels (not on the outline) in a fixed shuffled order
+    let slots = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (green(x, y) && green(x - 1, y) && green(x + 1, y) && green(x, y - 1) && green(x, y + 1)) slots.push([x, y]);
+    }
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+    for (let i = slots.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [slots[i], slots[j]] = [slots[j], slots[i]];
+    }
+    const taken = new Set();
+    // keep baubles apart (no two touching, even diagonally) so the tree reads as decorated, not speckled
+    const free = (x, y) => {
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (taken.has(`${x + a},${y + b}`)) return false;
+      return true;
+    };
+    const BAUBLES = "12345";
+    let placed = 0;
+    for (const [x, y] of slots) {
+      if (placed >= Math.min(hung, 40)) break;
+      if (!free(x, y)) continue;
+      grid[y][x] = BAUBLES[placed % BAUBLES.length];
+      taken.add(`${x},${y}`);
+      placed++;
+    }
+    const pal = { ...base.pal, 1: "#e0343a", 2: "#f0c23a", 3: "#4aa0ec", 4: "#f08ab4", 5: "#9b6fd0", S: hung >= 300 ? "#ffe680" : "#f0c23a", s: "#c48f18" };
+    if (hung >= 100) {
+      const cx = Math.floor(W / 2);
+      [[0, 0], [-2, 1], [-1, 1], [0, 1], [1, 1], [2, 1], [-1, 2], [0, 2], [1, 2], [-1, 3], [1, 3]].forEach(([dx, dy]) => {
+        grid[dy][cx + dx] = dy === 0 || dx === 0 ? "S" : "s";
+      });
+    }
+    const rows = grid.map((r) => r.join(""));
+    let rects = "";
+    rows.forEach((row, y) => {
+      for (let x = 0; x < W; ) {
+        const ch = row[x];
+        if (ch === ".") { x++; continue; }
+        let n = 1;
+        while (x + n < W && row[x + n] === ch) n++;
+        rects += `<rect x="${x}" y="${y}" width="${n + 0.02}" height="1.02" fill="${pal[ch] || "#888"}"/>`;
+        x += n;
+      }
+    });
+    // fairy lights: tiny warm dots on the branches that twinkle (CSS: .xtree .tw)
+    if (hung >= 50) {
+      let k = 0;
+      for (const [x, y] of slots) {
+        if (rows[y][x] !== "L" && rows[y][x] !== "G" && rows[y][x] !== "D") continue;
+        if ((x + y * 2) % 11 !== 0) continue; // diagonal garland lines
+        rects += `<rect class="tw tw${k % 3}" x="${x}" y="${y}" width="1" height="1" fill="#fff6b0"/>`;
+        if (++k >= 28) break;
+      }
+    }
+    const label = title ? `role="img" aria-label="${title.replace(/"/g, "&quot;")}"` : 'aria-hidden="true"';
+    const cls = ["px", "xtree", hung >= 300 ? "golden-star" : ""].filter(Boolean).join(" ");
+    return `<svg class="${cls}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" shape-rendering="crispEdges" ${label}>${rects}</svg>`;
+  }
+
+  window.SPRITES = { svg: toSVG, tree, size, res: 2, has: (n) => !!ART[n], names: Object.keys(ART) };
 })();

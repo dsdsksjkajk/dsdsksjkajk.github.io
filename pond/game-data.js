@@ -69,6 +69,107 @@ window.GAME = {
       "Abyssal Anglerfish"
     ]
   },
+  "decorations": {
+    "bauble": {
+      "name": "Bauble",
+      "plural": "Baubles",
+      "cost": 1
+    },
+    "bell": {
+      "name": "Bell",
+      "plural": "Bells",
+      "cost": 3
+    },
+    "candy": {
+      "name": "Candy Cane",
+      "plural": "Candy Canes",
+      "cost": 5
+    },
+    "gift": {
+      "name": "Gift Box",
+      "plural": "Gift Boxes",
+      "cost": 10
+    },
+    "angel": {
+      "name": "Angel",
+      "plural": "Angels",
+      "cost": 25
+    }
+  },
+  "treeLevels": {
+    "lights": 50,
+    "star": 100,
+    "golden": 300
+  },
+  "fishOrnaments": {
+    "f_lights": "String of Fairy Lights",
+    "f_guppy": "Gingerbread Guppy",
+    "f_eel": "Candy Cane Eel",
+    "f_ray": "Reindeer Ray",
+    "f_narwhal": "Yule Narwhal",
+    "f_claws": "Santa Claws"
+  },
+  "specialDecos": {
+    "leviathan": {
+      "name": "Leviathan Ornament",
+      "plural": "Leviathan Ornaments",
+      "from": "helping beat the Christmas Eve boss"
+    },
+    "leviathan_gold": {
+      "name": "Golden Leviathan",
+      "plural": "Golden Leviathans",
+      "from": "being MVP against the Christmas Eve boss"
+    },
+    "icicle": {
+      "name": "Glass Icicle",
+      "plural": "Glass Icicles",
+      "from": "a rare find inside presents"
+    },
+    "townstar": {
+      "name": "Town Star",
+      "plural": "Town Stars",
+      "from": "the town tree reaching 500 decorations"
+    },
+    "wreath": {
+      "name": "Tree of the Week Wreath",
+      "plural": "Tree of the Week Wreaths",
+      "from": "winning Tree of the Week"
+    }
+  },
+  "townGoals": [
+    {
+      "at": 100,
+      "coins": 2000,
+      "golden": 10
+    },
+    {
+      "at": 250,
+      "coins": 5000,
+      "lures": 5,
+      "goldenHour": 30
+    },
+    {
+      "at": 500,
+      "coins": 10000,
+      "golden": 25,
+      "deco": "townstar"
+    },
+    {
+      "at": 1000,
+      "coins": 25000,
+      "golden": 50,
+      "goldenHour": 60,
+      "title": "Town Hero"
+    }
+  ],
+  "festive": {
+    "Junk": "String of Fairy Lights",
+    "Common": "Gingerbread Guppy",
+    "Uncommon": "Candy Cane Eel",
+    "Rare": "Reindeer Ray",
+    "Epic": "Yule Narwhal",
+    "Legendary": "Santa Claws"
+  },
   "rods": [
     "Twig Rod",
     "Bamboo Rod",
@@ -163,6 +264,81 @@ window.GAME = {
       "desc": "open 15+ advent doors incl. Christmas Eve"
     },
     {
+      "key": "tree_of_week",
+      "title": "Tree of the Week",
+      "desc": "win Tree of the Week (most hearts on the website)"
+    },
+    {
+      "key": "town_hero",
+      "title": "Town Hero",
+      "desc": "help the town tree reach 1,000 decorations"
+    },
+    {
+      "key": "full_fishmas",
+      "title": "Full Fishmas",
+      "desc": "catch all 6 Christmas fish (every fish ornament on your tree)"
+    },
+    {
+      "key": "snow_angler",
+      "title": "Snow Angler",
+      "desc": "catch 25 Christmas fish"
+    },
+    {
+      "key": "reindeer",
+      "title": "Reindeer Wrangler",
+      "desc": "catch a Reindeer Ray"
+    },
+    {
+      "key": "santa_claws",
+      "title": "Claus Catcher",
+      "desc": "catch Santa Claws"
+    },
+    {
+      "key": "santas_helper",
+      "title": "Santa's Helper",
+      "desc": "open 25 Christmas presents"
+    },
+    {
+      "key": "ornaments_200",
+      "title": "Ornament Hoarder",
+      "desc": "collect 200 Ornaments"
+    },
+    {
+      "key": "tree_50",
+      "title": "Tree Trimmer",
+      "desc": "hang 50 Ornaments on your tree"
+    },
+    {
+      "key": "tree_100",
+      "title": "Star Topper",
+      "desc": "hang 100 Ornaments (your tree gets a star)"
+    },
+    {
+      "key": "tree_300",
+      "title": "Tinsel Tycoon",
+      "desc": "hang 300 Ornaments on your tree"
+    },
+    {
+      "key": "secret_santa",
+      "title": "Secret Santa",
+      "desc": "send Christmas gifts to 5 different anglers"
+    },
+    {
+      "key": "well_loved",
+      "title": "Well Loved",
+      "desc": "receive 5 Christmas gifts"
+    },
+    {
+      "key": "frostbreaker",
+      "title": "Frostbreaker",
+      "desc": "help defeat the Christmas Eve boss"
+    },
+    {
+      "key": "yule_champion",
+      "title": "Yule Champion",
+      "desc": "top damage on the Christmas Eve boss"
+    },
+    {
       "key": "boss_kill",
       "title": "Boss Hunter",
       "desc": "help defeat a boss"
@@ -197,6 +373,10 @@ window.GAME = {
     "candy_cane_rod": {
       "name": "Candy Cane Rod",
       "perk": "1.5x treasure chance, works with any rod"
+    },
+    "santa_hat": {
+      "name": "Santa Hat",
+      "perk": "Your fish wear Santa hats on the website, all year"
     }
   },
   "advent": {

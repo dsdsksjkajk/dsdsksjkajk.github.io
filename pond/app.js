@@ -24,6 +24,15 @@
     return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() };
   }
   const isDecember = () => today().m === 12;
+  // Christmas tree season: 1 Dec to 6 Jan (January belongs to the previous December)
+  const treeSeason = () => {
+    const t = today();
+    return t.m === 12 ? t.y : t.m === 1 && t.d <= 6 ? t.y - 1 : null;
+  };
+  // December-only Christmas fish: their own Fishdex page, not part of the species counts
+  const FESTIVE = (window.GAME && GAME.festive) || {};
+  const FESTIVE_SET = new Set(Object.values(FESTIVE));
+  const isNormalFish = (f) => !FESTIVE_SET.has(f);
   const adventDoor = () => (isDecember() && today().d <= 24 ? today().d : 0);
   // The calendar stays on profiles until 6 January
   const adventYear = () => (today().m === 12 ? today().y : today().m === 1 && today().d <= 6 ? today().y - 1 : 0);
@@ -153,6 +162,40 @@
         : api(`players?select=name,display,title,points,contest_wins,boss_kills&${col}=gt.0&order=${col}.desc&limit=20`),
     // Every player's best catch of every species (for records and the species leaderboard)
     aquariumAll: () => (DEMO ? demo.aquariumAll() : apiAll("aquarium?select=player,fish,rarity,caught,best_weight&order=player.asc,fish.asc")),
+    // Christmas trees: Ornaments hung per player this season (a Supabase view; older setups: none)
+    trees: (season) =>
+      DEMO
+        ? demo.trees()
+        : api(`xmas_trees?season=eq.${season}&select=player,display,hung&order=hung.desc&limit=10`)
+            .then((rows) => rows.map((r) => ({ name: r.player, display: r.display, hung: r.hung })))
+            .catch(() => []),
+    tree: (name, season) =>
+      DEMO
+        ? demo.tree(name)
+        : api(`xmas_trees?player=eq.${encodeURIComponent(name)}&season=eq.${season}&select=hung`)
+            .then((rows) => (rows[0] ? rows[0].hung : 0))
+            .catch(() => 0),
+    // Most loved trees (website hearts): just the top 10
+    loved: (season) =>
+      DEMO
+        ? Promise.resolve(["winton", "bobek", "pietateip", "jimbob", "snygget"].map((n, i) => ({ name: n, display: n, loves: 14 - i * 3 })))
+        : api(`xmas_loves?season=eq.${season}&select=player,display,loves&order=loves.desc&limit=10`)
+            .then((rows) => rows.map((r) => ({ name: r.player, display: r.display, loves: r.loves })))
+            .catch(() => []),
+    // seasons whose tree this player paid to keep forever (-keeptree)
+    kept: (name) =>
+      DEMO
+        ? Promise.resolve(treeSeason() ? [] : [2026])
+        : api(`xmas_kept?player=eq.${encodeURIComponent(name)}&select=season&order=season.desc`)
+            .then((rows) => [...new Set(rows.map((r) => r.season))])
+            .catch(() => []),
+    // the latest Christmas with a town tree (null if never)
+    lastTown: () =>
+      DEMO
+        ? Promise.resolve(2026)
+        : api("deco_layout?tree=eq.%23town&select=season&order=season.desc&limit=1")
+            .then((rows) => (rows[0] ? rows[0].season : null))
+            .catch(() => null),
     names: (list) =>
       DEMO || !list.length
         ? Promise.resolve(DEMO ? demo.names(list) : [])
@@ -267,16 +310,24 @@
     { key: "species", label: "Species", value: (p) => `${num(p.species)}/${Object.values(GAME.fish).flat().length}` },
     { key: "trophies", label: "Trophies", col: "contest_wins", value: (p) => `🏆 ${num(p.contest_wins)}` },
     { key: "bosses", label: "Bosses beaten", col: "boss_kills", value: (p) => num(p.boss_kills) },
+    ...(treeSeason()
+      ? [
+          { key: "loved", label: "Most loved trees", value: (p) => `${num(p.loves)} ${p.loves === 1 ? "heart" : "hearts"}` },
+          { key: "trees", label: "Best trees", value: (p) => `${num(p.hung)} ornaments` },
+        ]
+      : []),
   ];
   let boardTab = "points";
 
   async function loadBoard(tab) {
     const b = BOARDS.find((x) => x.key === tab) || BOARDS[0];
     if (b.col) return data.board(b.col);
+    if (b.key === "trees") return data.trees(treeSeason());
+    if (b.key === "loved") return data.loved(treeSeason());
     // Species: count distinct species per player from everyone's aquariums
     const rows = await data.aquariumAll();
     const counts = new Map();
-    for (const r of rows) counts.set(r.player, (counts.get(r.player) || 0) + 1);
+    for (const r of rows) if (isNormalFish(r.fish)) counts.set(r.player, (counts.get(r.player) || 0) + 1);
     const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 20);
     const named = new Map((await data.names(top.map(([n]) => n))).map((p) => [p.name, p]));
     return top.map(([name, species]) => ({ name, display: (named.get(name) || {}).display || name, title: (named.get(name) || {}).title, species }));
@@ -297,7 +348,7 @@
   async function loadHome() {
     const door = adventDoor();
     const launchOn = GAME.launch && Date.now() < GAME.launch.until && !XMAS_TEST;
-    const [board, recent, history, live, stats, doorCount, launch] = await Promise.all([
+    const [board, recent, history, live, stats, doorCount, launch, extra] = await Promise.all([
       loadBoard(boardTab),
       data.recent(),
       data.history(),
@@ -305,8 +356,9 @@
       data.stats().catch(() => null),
       door ? data.adventOpened(today().y, door) : Promise.resolve(null),
       launchOn ? data.launchCounts() : Promise.resolve(null),
+      treeSeason() ? Promise.resolve(null) : data.lastTown(),
     ]);
-    return { board, recent, history, champion: live && live.champion, stats, tab: boardTab, door, doorCount, launch };
+    return { board, recent, history, champion: live && live.champion, stats, tab: boardTab, door, doorCount, launch, lastTown: extra };
   }
 
   function timeLeft(until) {
@@ -377,9 +429,19 @@
           .join("")}</ul></details>`
       : "";
 
+    const season = treeSeason();
+    const town = season && window.XTREE
+      ? `<h2>The town Christmas tree</h2>
+        <p class="lede">Everyone's decorations, hung wherever they liked. Add yours with <code>/pm ${esc(CFG.BOT_NAME || "flatfish")} hang town bell</code>, then log in below to move them around.</p>
+        <div class="xt" id="town-tree"></div>`
+      : d.lastTown && window.XTREE
+        ? `<p class="town-link"><a href="#/town/${d.lastTown}">See the ${d.lastTown} town Christmas tree</a></p>`
+        : "";
     view.innerHTML = `${launch}${advent}${start}${pondStats}
       <h2>Top anglers</h2>${reigning}${tabs}<div id="board">${boardHTML(d.board, d.tab, champ)}</div>
+      ${town}
       <h2>Latest big catches</h2>${big}${hall}`;
+    if ($("#town-tree")) XTREE.mount($("#town-tree"), { tree: XTREE.TOWN, season, demo: DEMO });
     view.querySelectorAll(".tabs button").forEach((btn) =>
       btn.addEventListener("click", async () => {
         if (btn.dataset.tab === boardTab) return;
@@ -423,7 +485,7 @@
   function drawRecords(d) {
     document.title = "Fishdex: Flatfish's Pond";
     const total = Object.values(GAME.fish).flat().length;
-    const found = Object.keys(d.records).length;
+    const found = Object.keys(d.records).filter(isNormalFish).length;
     const groups = GAME.rarities
       .map((r) => {
         const cards = GAME.fish[r]
@@ -441,10 +503,30 @@
         return `<h2 class="rar-h" style="--c:var(${RARITY_VAR[r]})">${r}</h2><ul class="cards">${cards}</ul>`;
       })
       .join("");
+    // Christmas fish: shown in December, and afterwards once anyone has caught one
+    const festiveRows = Object.entries(FESTIVE);
+    const showFestive = festiveRows.length && (isDecember() || festiveRows.some(([, f]) => d.records[f]));
+    const festive = showFestive
+      ? `<section class="festive-dex" aria-labelledby="xmas-dex-h">
+          <h2 id="xmas-dex-h" class="rar-h">Christmas fish</h2>
+          <p class="lead small">December only. They turn up among normal catches and give Ornaments. They don't count towards Collector or Completionist.</p>
+          <ul class="cards">${festiveRows
+            .map(([r, f]) => {
+              const rec = d.records[f];
+              const tag = `<span class="rar" style="color:var(${RARITY_VAR[r]})">${r}</span>`;
+              return rec
+                ? `<li class="card"><div class="card-art">${art(f, dexW(f))}</div><b>${esc(f)}</b> ${tag}
+                    <span class="sub">Record ${kg(rec.weight)} by <a href="${profileLink(rec.player)}">${esc(rec.display)}</a></span>
+                    <span class="sub">Found by ${rec.anglers} ${rec.anglers === 1 ? "angler" : "anglers"}</span></li>`
+                : `<li class="card unknown"><div class="card-art">${art(f, dexW(f), { silhouette: true })}</div><b>???</b> ${tag}
+                    <span class="sub">${isDecember() ? "Nobody has caught one yet" : "Back next December"}</span></li>`;
+            })
+            .join("")}</ul></section>`
+      : "";
     view.innerHTML = `
       <h1>Fishdex</h1>
       <p class="lead">Every fish in the pond, with the heaviest catch and who holds the record. ${found} of ${total} found so far: dark ones are still waiting for someone to catch them.</p>
-      ${groups}`;
+      ${isDecember() ? festive + groups : groups + festive}`;
   }
 
 
@@ -453,7 +535,8 @@
     const p = await data.player(name);
     if (!p) return { missing: name };
     const year = adventYear();
-    const [rank, tank, achRows, live, recentCatches, advent, owned] = await Promise.all([
+    const season = treeSeason();
+    const [rank, tank, achRows, live, recentCatches, advent, owned, treeHung, kept] = await Promise.all([
       data.rank(p.points),
       data.aquarium(p.name),
       data.achievements(p.name),
@@ -461,8 +544,10 @@
       data.catches(p.name).catch(() => []),
       year ? data.advent(p.name, year) : Promise.resolve(null),
       data.items(p.name),
+      season ? data.tree(p.name, season) : Promise.resolve(null),
+      data.kept(p.name),
     ]);
-    return { p, rank, tank, achRows, champion: live && live.champion, recentCatches, advent, owned };
+    return { p, rank, tank, achRows, champion: live && live.champion, recentCatches, advent, owned, treeHung, season, kept };
   }
 
   function drawPlayer(d) {
@@ -475,6 +560,8 @@
     const isChamp = d.champion && d.champion.name === p.name;
     const caught = new Map(tank.map((t) => [t.fish, t]));
     const species = Object.values(GAME.fish).flat().length;
+    const normalCaught = [...caught.keys()].filter(isNormalFish).length;
+    const festiveCaught = Object.values(FESTIVE).filter((f) => caught.has(f));
     const have = new Set(achRows.map((a) => a.key));
     const isMe = getMe() === p.name;
     const candy = have.has("festive_angler"); // earned through the advent calendar
@@ -489,7 +576,7 @@
       <dl class="keystats">
         <div><dt>Points</dt><dd>${num(p.points)}</dd></div>
         <div><dt>Rank</dt><dd>#${num(rank)}</dd></div>
-        <div><dt>Species</dt><dd>${caught.size}<small> of ${species}</small></dd></div>
+        <div><dt>Species</dt><dd>${normalCaught}<small> of ${species}</small></dd></div>
         <div class="rod"><dt>Rod</dt><dd>${art(baseRod, 34)}<span>${esc(rod)}</span></dd></div>
       </dl>
       <p class="substats">${num(p.coins)} coins, ${num(p.casts)} casts, ${num(p.streak)}-day daily streak, ${num(p.boss_kills)} ${p.boss_kills === 1 ? "boss" : "bosses"} beaten, ${num(p.contest_wins)} contest ${p.contest_wins === 1 ? "win" : "wins"}.</p>`;
@@ -506,7 +593,17 @@
           .join("");
         return `<h3 class="rar-h small" style="--c:var(${RARITY_VAR[r]})">${r}</h3><ul class="tiles">${tiles}</ul>`;
       })
-      .join("");
+      .join("") +
+      (isDecember() || festiveCaught.length
+        ? `<h3 class="rar-h small festive-h">Christmas</h3><ul class="tiles">${Object.values(FESTIVE)
+            .map((f) => {
+              const c = caught.get(f);
+              return c
+                ? `<li title="${esc(f)}: best ${kg(c.best_weight)}, caught ${c.caught}×">${icon(f, 64)}<span>${esc(f)}</span></li>`
+                : `<li class="unknown" title="Not found yet">${icon(f, 64, { silhouette: true })}<span>?</span></li>`;
+            })
+            .join("")}</ul>`
+        : "");
 
     const earned = GAME.achievements.filter((a) => have.has(a.key));
     const locked = GAME.achievements.filter((a) => !have.has(a.key));
@@ -525,6 +622,12 @@
       <h2>Aquarium</h2>
       <div class="tank" id="tank" role="img" aria-label="${esc(p.display)}'s aquarium with ${caught.size} species"></div>
       <p class="tank-hint">${matchMedia("(hover: hover)").matches ? "Hover over" : "Tap"} a fish to see its stats.</p>
+      ${d.season && window.XTREE ? `<h2>Christmas tree ${d.season}</h2>
+        <p class="lede">${(d.kept || []).includes(d.season)
+          ? "Kept forever: this tree stays on the profile after Christmas."
+          : `It disappears after 6 January unless it's kept: <code>/pm ${esc(CFG.BOT_NAME || "flatfish")} keeptree</code> (50 Ornaments).`}</p>
+        <div class="xt" id="player-tree"></div>` : ""}
+      ${window.XTREE ? (d.kept || []).filter((y) => y !== d.season).map((y) => `<h2>Christmas ${y}</h2><div class="xt" id="kept-tree-${y}"></div>`).join("") : ""}
       ${recentCatches.length ? `<h2>Recent catches</h2>
       <ul class="rows">${recentCatches
         .slice(0, 6)
@@ -533,12 +636,19 @@
             <span class="sub">${kg(c.weight)}, +${num(c.points)} points, ${caughtAgo(c.caught_at)}</span></div></li>`
         )
         .join("")}</ul>` : ""}
-      <h2>Collection <small>${caught.size} of ${species}</small></h2>
+      <h2>Collection <small>${normalCaught} of ${species}${festiveCaught.length ? ` + ${festiveCaught.length} Christmas` : ""}</small></h2>
       ${collection}
       <h2>Achievements <small>${earned.length} of ${GAME.achievements.length}</small></h2>
       ${earned.length ? `<ul class="achs">${achList(earned)}</ul>` : `<p class="empty">None yet. The first one comes with your first fish.</p>`}
       ${locked.length ? `<details class="more"><summary>${locked.length} still to unlock</summary><ul class="achs locked">${achList(locked)}</ul></details>` : ""}`;
-    fillTank($("#tank"), tank.filter((t) => t.rarity !== "Junk"), tank.filter((t) => t.rarity === "Junk"), p.chests);
+    // Santa hats: everyone's fish in December, all year for Santa Hat owners
+    const hats = isDecember() || owned.some((it) => it.kind === "santa_hat");
+    fillTank($("#tank"), tank.filter((t) => t.rarity !== "Junk"), tank.filter((t) => t.rarity === "Junk"), p.chests, { hats, tree: d.treeHung });
+    if ($("#player-tree")) XTREE.mount($("#player-tree"), { tree: p.name, season: d.season, demo: DEMO, display: p.display });
+    for (const y of d.kept || []) {
+      const el = $(`#kept-tree-${y}`);
+      if (el) XTREE.mount(el, { tree: p.name, season: y, demo: DEMO, display: p.display, readOnly: true });
+    }
 
     const btn = $("#me-btn");
     btn.addEventListener("click", () => {
@@ -678,7 +788,7 @@
       </section>`;
   }
 
-  function fillTank(el, fish, junkRows, chests) {
+  function fillTank(el, fish, junkRows, chests, { hats = false, tree = null } = {}) {
     // seaweed
     for (let i = 0; i < 6; i++) {
       const w = document.createElement("span");
@@ -754,6 +864,7 @@
       d.style.animationDelay = `-${(h >> 7) % dur}s`;
       d.style.setProperty("--rest", `${5 + ((i * 29) % 80)}%`);
       d.innerHTML = window.SPRITES && SPRITES.has(f.fish) ? SPRITES.svg(f.fish) : fishSVG(f.fish, f.rarity);
+      if (hats && f.fish !== "Santa Claws" && SPRITES.has("Santa Hat")) d.insertAdjacentHTML("beforeend", `<span class="hat">${SPRITES.svg("Santa Hat")}</span>`);
       hoverable(
         d,
         `${f.fish}, ${f.rarity}, caught ${f.caught} times, best ${kg(f.best_weight)}`,
@@ -777,11 +888,25 @@
       hoverable(pile, `Junk pile: ${junk} pieces`, `<b class="tip-name">Junk pile</b><span class="tip-rarity" style="color:var(--junk)">${num(junk)} pieces</span><p class="tip-list">${list}</p>`);
       el.appendChild(pile);
     }
+    // Christmas tree (Dec to 6 Jan): decorated with the Ornaments this angler hung (-hang)
+    if (tree !== null && window.SPRITES && SPRITES.tree) {
+      const t = document.createElement("div");
+      t.className = "xtree-wrap";
+      t.innerHTML = SPRITES.tree(tree);
+      const look = tree >= 300 ? "golden star" : tree >= 100 ? "lights and a star" : tree >= 50 ? "twinkling lights" : tree > 0 ? "a few baubles" : "bare for now";
+      hoverable(
+        t,
+        `Christmas tree with ${tree} Ornaments`,
+        `<b class="tip-name">Christmas tree</b><span class="tip-rarity" style="color:#e0534a">${num(tree)} ${tree === 1 ? "Ornament" : "Ornaments"}</span>
+         <p class="tip-list">${look[0].toUpperCase() + look.slice(1)}. Decorate it in game with -hang 10.</p>`
+      );
+      el.appendChild(t);
+    }
     if (chests > 0) {
       const chest = document.createElement("div");
       chest.className = "chest";
       chest.innerHTML = `${art(isDecember() ? "Present" : "Chest", 48)}<span>×${num(chests)}</span>`;
-      hoverable(chest, `${chests} treasure chests opened`, `<b class="tip-name">Treasure chests</b><span class="tip-rarity" style="color:var(--legendary)">${num(chests)} opened</span><p class="tip-list">Each one held coins, Worms or Glow Lures.</p>`);
+      hoverable(chest, `${chests} treasure chests opened`, `<b class="tip-name">Treasure chests</b><span class="tip-rarity" style="color:var(--legendary)">${num(chests)} opened</span><p class="tip-list">Each one held points and coins, plus a bonus: more coins, Worms, Glow Lures or a jackpot.</p>`);
       el.appendChild(chest);
     }
   }
@@ -818,6 +943,24 @@
     if (q) location.hash = profileLink(q);
   });
 
+  // ---------- town trees, kept forever (#/town/2026) ----------
+  async function loadTown(year) {
+    return { year, live: treeSeason() === year, latest: await data.lastTown() };
+  }
+  function drawTown(d) {
+    document.title = `Town Christmas tree ${d.year}: Flatfish's Pond`;
+    const first = 2026;
+    const years = [];
+    for (let y = Math.max(d.latest || first, treeSeason() || first); y >= first; y--) years.push(y);
+    view.innerHTML = `
+      <a class="back" href="#/">Back to the leaderboard</a>
+      <h1>Town Christmas tree ${d.year}</h1>
+      <p class="lede">${d.live ? "Still being decorated! Hang yours with <code>/pm " + esc(CFG.BOT_NAME || "flatfish") + " hang town bell</code>." : "Every decoration everyone hung, kept exactly as it was."}</p>
+      ${years.length > 1 ? `<nav class="tabs" aria-label="Years">${years.map((y) => `<a class="year-tab" href="#/town/${y}"${y === d.year ? ' aria-current="page"' : ""}>${y}</a>`).join("")}</nav>` : ""}
+      <div class="xt" id="town-tree"></div>`;
+    if (window.XTREE) XTREE.mount($("#town-tree"), { tree: XTREE.TOWN, season: d.year, demo: DEMO, readOnly: !d.live });
+  }
+
   // ---------- router (+ auto-refresh every minute) ----------
   function currentPage() {
     const h = location.hash;
@@ -826,6 +969,8 @@
       const name = cleanName(decodeURIComponent(m[1])).toLowerCase();
       return { key: `p:${name}`, load: () => loadPlayer(name), draw: drawPlayer };
     }
+    const town = h.match(/^#\/town\/(\d{4})$/);
+    if (town) return { key: `town:${town[1]}`, load: () => loadTown(Number(town[1])), draw: drawTown };
     if (h === "#/records") return { key: "records", load: loadRecords, draw: drawRecords };
     if (h === "#/post") return { key: "post", load: loadPost, draw: drawPost };
     return { key: "home", load: loadHome, draw: drawHome };
@@ -863,7 +1008,9 @@
     if (document.hidden) return;
     renderLive();
     // Don't redraw while someone is reading a fish card or typing a search
-    const busy = document.querySelector(".tip:not([hidden])") || document.activeElement === $("#q");
+    const busy =
+      document.querySelector(".tip:not([hidden])") || document.activeElement === $("#q") || (window.XTREE && XTREE.busy()) ||
+      document.querySelector(".xt-dialog[open]");
     if (!busy) route({ refresh: true });
   }, 60 * 1000);
 
@@ -886,6 +1033,8 @@
           if (rnd() < chance) tanks[p.name].push({ player: p.name, fish: f, rarity: r, caught: 1 + Math.round(rnd() * 12), best_weight: 0.3 + rnd() * (r === "Legendary" ? 600 : r === "Epic" ? 300 : 20), best_points: 10 });
         }
       }
+      // Christmas previews (?demo&xmas=...): a few festive fish too
+      if (isDecember()) for (const [r, f] of Object.entries(FESTIVE)) if (r !== "Legendary" && rnd() < 0.6) tanks[p.name].push({ player: p.name, fish: f, rarity: r, caught: 1 + Math.round(rnd() * 4), best_weight: 0.3 + rnd() * (r === "Epic" ? 900 : 20), best_points: 10 });
     }
     const delay = (v) => new Promise((r) => setTimeout(() => r(v), 120));
     return {
@@ -906,6 +1055,14 @@
       aquarium: (n) => delay(tanks[n] || []),
       aquariumAll: () => delay(Object.values(tanks).flat()),
       board: (col) => delay([...players].filter((p) => p[col] > 0).sort((a, b) => b[col] - a[col])),
+      tree: (n) => delay([0, 8, 35, 64, 140, 320][hash(n) % 6]),
+      trees: () =>
+        delay(
+          players
+            .map((p) => ({ name: p.name, display: p.display, hung: [0, 8, 35, 64, 140, 320][hash(p.name) % 6] }))
+            .filter((p) => p.hung > 0)
+            .sort((a, b) => b.hung - a.hung)
+        ),
       names: (list) => players.filter((p) => list.includes(p.name)).map(({ name, display, title }) => ({ name, display, title })),
       catches: (n) =>
         delay(
@@ -913,7 +1070,7 @@
         ),
       achievements: (n) => delay(GAME.achievements.filter((a, i) => (hash(n + a.key) % 3) === 0 || i === 0).map((a) => ({ key: a.key }))),
       search: (q) => delay(players.filter((p) => p.name.includes(q.toLowerCase())).slice(0, 8)),
-      items: (n) => delay(n === "winton" ? [{ kind: "candy_cane_rod", serial: 3, earned_by: "bobek" }] : n === "dsdsksjkajk" ? [{ kind: "candy_cane_rod", serial: 1, earned_by: "dsdsksjkajk" }] : []),
+      items: (n) => delay(n === "winton" ? [{ kind: "candy_cane_rod", serial: 3, earned_by: "bobek" }, { kind: "santa_hat", serial: 2, earned_by: "winton" }] : n === "dsdsksjkajk" ? [{ kind: "candy_cane_rod", serial: 1, earned_by: "dsdsksjkajk" }] : []),
       itemCounts: () => delay(Array.from({ length: 23 }, () => ({ kind: "candy_cane_rod" }))),
       listings: () => delay([
         { id: 4, kind: "candy_cane_rod", serial: 12, seller: "zubaduthan", price: '[{"item":"coins","amount":42000}]', est_text: "42,000", status: "open" },
