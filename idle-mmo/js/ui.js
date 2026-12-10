@@ -34,7 +34,7 @@ function afterAction() {
   if (UI.onAfterAction) UI.onAfterAction();
 }
 function specKey(spec) {
-  return JSON.stringify([spec.header, spec.rows.map(r => [r.section, r.title, r.sub, r.bar, r.icon, r.fg, r.sprite && 1,
+  return JSON.stringify([spec.header, (spec.pinned || []).map(r => [r.title, r.sub, (r.tabs || []).map(t => [t[0], !!t[2]])]), spec.rows.map(r => [r.section, r.title, r.sub, r.bar, r.icon, r.fg, r.sprite && 1,
     (r.buttons || []).map(b => [b[0], !!b[2]])])]);
 }
 
@@ -43,11 +43,12 @@ class Panel {
   constructor(key, title, builder, opts = {}) {
     this.key = key; this.builder = builder; this.live = !!opts.live; this.alive = true; this._key = null;
     this.head = h('div', { class: 'mhead' });
+    this.pin = h('div', { class: 'mpin' });
     this.body = h('div', { class: 'mbody' });
     this.status = h('div', { class: 'mstatus' });
-    this.win = h('div', { class: 'modal' },
+    this.win = h('div', { class: 'modal' + (opts.fixed ? ' fixed' : '') },
       h('div', { class: 'mtitle' }, h('span', {}, title), h('button', { class: 'x', onclick: () => this.close(), title: 'Close (Esc)' }, '✕')),
-      this.head, this.body, this.status);
+      this.head, this.pin, this.body, this.status);
     this.root = h('div', { class: 'modal-back' }, this.win);
     $('modal-root').append(this.root);
     UI.panel = this;
@@ -74,11 +75,15 @@ class Panel {
     this._key = key;
     const scroll = this.body.scrollTop;
     this.head.textContent = spec.header || '';
+    this.pin.replaceChildren(...(spec.pinned || []).map(r => this.row(r)));
+    this.pin.style.display = spec.pinned && spec.pinned.length ? '' : 'none';
     this.body.replaceChildren(...spec.rows.map(r => this.row(r)));
     this.body.scrollTop = scroll;
   }
   row(r) {
     if (r.section) return h('div', { class: 'sec' }, r.section);
+    if (r.tabs) return h('div', { class: 'tabrow' }, r.tabs.map(([label, cb, on]) =>
+      h('button', { class: 'tab' + (on ? ' on' : ''), onclick: () => { cb(); this.refresh(); } }, label)));
     const left = h('div', { class: 'rl' }, h('div', { class: 'rt', style: r.fg ? { color: r.fg } : {} }, r.title),
       r.sub ? h('div', { class: 'rs' }, r.sub) : null,
       r.bar ? h('div', { class: 'bar' }, h('i', { style: { width: Math.max(0, Math.min(1, r.bar[0] / Math.max(1, r.bar[1]))) * 100 + '%', background: r.bar[2] } })) : null);
@@ -159,22 +164,27 @@ function gearStatText(id) {
   if (d.speed !== undefined) bits.push(d.speed < 1 ? `Gathering ${Math.round((1 - d.speed) * 100)}% faster` : 'Standard speed');
   return bits.join('  |  ');
 }
+const CRAFT_TABS = [['gear', 'Gear'], ['item', 'Jewelry'], ['ammo', 'Arrows'], ['furnace', 'Furnaces'], ['open', 'Open']];
 function bCraft() {
-  const rows = [{ title: `Crafting  -  Level ${skillLevel('crafting')}`, sub: `Furnace tier: ${P.furnace_tier}` }];
-  const sections = { furnace: 'Furnaces', gear: 'Gear', item: 'Jewelry', ammo: 'Arrows' };
-  let last = null;
+  const tab = UI.craftTab || 'gear';
+  const rows = [];
   D.CRAFT.forEach((r, i) => {
-    if (sections[r.kind] !== last) { last = sections[r.kind]; rows.push({ section: last }); }
+    if (r.kind !== tab) return;
     const reason = recipeBlocked(r), can = !reason && canAfford(r.cost);
     let sub = costStr(r.cost);
     if (r.kind === 'gear') sub = gearStatText(r.id) + '\n' + sub;
     else if (r.kind === 'ammo') sub = `+${D.ITEMS[r.output].ammo} bow damage\n` + sub;
     rows.push({ icon: r.id || r.output, fg: reason ? MUTED : null, title: r.name + (reason ? `   [${reason}]` : ''), sub, buttons: [['Craft', () => actCraft(i), can]] });
   });
-  rows.push({ section: 'Open containers' });
-  rows.push({ icon: 'geode', title: `Smash Stone Geode  (have ${qty('geode')})`, buttons: [['Smash', () => actSpecial('G'), qty('geode') > 0]] });
-  rows.push({ icon: 'birds_nest', title: `Open Bird's Nest  (have ${qty('birds_nest')})`, sub: 'May contain feathers for arrows!', buttons: [['Open', () => actSpecial('N'), qty('birds_nest') > 0]] });
-  return { header: 'Anvil & Crafting', rows };
+  if (tab === 'open') {
+    rows.push({ icon: 'geode', title: `Smash Stone Geode  (have ${qty('geode')})`, buttons: [['Smash', () => actSpecial('G'), qty('geode') > 0]] });
+    rows.push({ icon: 'birds_nest', title: `Open Bird's Nest  (have ${qty('birds_nest')})`, sub: 'May contain feathers for arrows!', buttons: [['Open', () => actSpecial('N'), qty('birds_nest') > 0]] });
+  }
+  const pinned = [
+    { title: `Crafting level ${skillLevel('crafting')}`, sub: `Furnace tier: ${P.furnace_tier}` },
+    { tabs: CRAFT_TABS.map(([k, label]) => [label, () => { UI.craftTab = k; }, k === tab]) },
+  ];
+  return { header: '', pinned, rows };
 }
 function bBrew() {
   const level = skillLevel('brewing');
@@ -413,7 +423,7 @@ function openGather(skill) {
 }
 const STATION_ACTIONS = {
   forest: () => openGather('woodcutting'), quarry: () => openGather('mining'), pond: () => openGather('fishing'),
-  furnace: () => openPanel('furnace', 'Furnace', bSmelt), anvil: () => openPanel('anvil', 'Anvil & Crafting', bCraft),
+  furnace: () => openPanel('furnace', 'Furnace', bSmelt), anvil: () => openPanel('anvil', 'Anvil & Crafting', bCraft, { fixed: true }),
   cauldron: () => openPanel('cauldron', 'Alchemy Cauldron', bBrew), kitchen: () => openPanel('kitchen', 'Kitchen', bCook),
   farm: () => openPanel('farm', 'Farm', bFarm, { live: true }), shop: () => openPanel('shop', 'Trading Post', bShop),
   quests: () => openPanel('quests', 'Quest Board', bQuests), factory: () => openPanel('factory', 'Passive Tool Factory', bFactory),

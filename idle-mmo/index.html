@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Idle MMO</title>
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 
@@ -37,24 +37,48 @@
 <!-- ============ the game ============ -->
 <div id="wrap" hidden>
   <div id="stage">
-    <canvas id="world"></canvas>
-
-    <div id="hud">
-      <div class="meter hp"><i id="hp-fill"></i><span id="hp-text"></span></div>
-      <div class="meter hg"><i id="hg-fill"></i><span id="hg-text"></span></div>
-      <div id="gold"></div>
+    <div id="topbar">
+      <div id="pframe">
+        <div id="port"><canvas id="portrait" width="44" height="44"></canvas><b id="lvl">1</b></div>
+        <div class="bars">
+          <div class="gbar hp"><img data-ui="heart" alt=""><div class="trk"><i id="hp-fill"></i><span id="hp-text"></span></div></div>
+          <div class="gbar hg"><img data-ui="food" alt=""><div class="trk"><i id="hg-fill"></i><span id="hg-text"></span></div></div>
+        </div>
+        <div id="goldbox"><img data-ui="coin" alt=""><b id="gold"></b><em id="ap"></em></div>
+      </div>
       <div id="notes"></div>
+      <div id="sysbtns">
+        <button id="btn-full" class="ib" title="Fullscreen (F11)"><img data-ui="expand" alt="Fullscreen"></button>
+        <button id="btn-menu" class="ib" title="Menu (Esc)"><img data-ui="gear" alt="Menu"></button>
+      </div>
+    </div>
+    <div id="leftpanel">
+      <div class="ptitle">Active quests</div>
+      <div id="tracker"></div>
+      <div class="ptitle" id="bufftitle">Potions</div>
+      <div id="buffs"></div>
+    </div>
+    <div id="viewport">
+      <canvas id="world"></canvas>
+      <div id="prompt" hidden></div>
+    </div>
+    <div id="rightpanel">
+      <div class="ptitle">Map</div>
+      <div id="mapbox"><canvas id="minimap" width="132" height="88"></canvas></div>
+      <div class="ptitle">Controls</div>
+      <div id="keys"><div><kbd>WASD</kbd> move</div><div><kbd>E</kbd> use building</div><div><kbd>I</kbd> bag <kbd>C</kbd> stats</div><div><kbd>F</kbd> eat <kbd>5-0</kbd> gear</div></div>
+    </div>
+    <div id="botbar">
+      <div id="log"></div>
+      <div id="hotbar">
+        <button id="btn-bag" class="slot" title="Backpack (I)"><img data-ui="bag" alt=""><kbd>I</kbd><span>Bag</span></button>
+        <button id="btn-stats" class="slot" title="Character (C)"><img data-ui="scroll" alt=""><kbd>C</kbd><span>Stats</span></button>
+        <button id="btn-eat" class="slot" title="Eat food (F)"><img data-ui="food" alt=""><kbd>F</kbd><span>Eat</span><b class="cnt" id="eat-cnt"></b></button>
+        <div class="sep"></div>
+        <div id="loadouts"></div>
+      </div>
       <div id="savestate"></div>
     </div>
-    <div id="toolbar">
-      <button id="btn-bag" title="Backpack (I)">Backpack</button>
-      <button id="btn-stats" title="Character (C)">Stats</button>
-      <button id="btn-full" title="Fullscreen (F11)">Fullscreen</button>
-      <button id="btn-menu" title="Menu (Esc)">Menu</button>
-    </div>
-    <div id="help">WASD / arrows move &nbsp;|&nbsp; E use building &nbsp;|&nbsp; I backpack &nbsp;|&nbsp; C stats &nbsp;|&nbsp; F11 fullscreen &nbsp;|&nbsp; Esc menu</div>
-    <div id="log"></div>
-    <div id="prompt" hidden></div>
     <div id="modal-root"></div>
   </div>
   <div id="touch" hidden>
@@ -65,16 +89,18 @@
 
 <div id="fatal" hidden></div>
 
-<script src="js/config.js?v=5"></script>
-<script src="js/data.js?v=5"></script>
-<script src="js/core.js?v=5"></script>
-<script src="js/draw.js?v=5"></script>
-<script src="js/art.js?v=5"></script>
-<script src="js/art_world.js?v=5"></script>
-<script src="js/art_battle.js?v=5"></script>
-<script src="js/art_mobs.js?v=5"></script>
-<script src="js/ui.js?v=5"></script>
-<script src="js/changelog.js?v=5"></script>
-<script src="js/world.js?v=5"></script>
+<script src="js/config.js?v=10"></script>
+<script src="js/data.js?v=10"></script>
+<script src="js/core.js?v=10"></script>
+<script src="js/draw.js?v=10"></script>
+<script src="js/art.js?v=10"></script>
+<script src="js/art_world.js?v=10"></script>
+<script src="js/art_battle.js?v=10"></script>
+<script src="js/art_mobs.js?v=10"></script>
+<script src="js/art_ui.js?v=10"></script>
+<script src="js/art_assets.js?v=10"></script>
+<script src="js/ui.js?v=10"></script>
+<script src="js/changelog.js?v=10"></script>
+<script src="js/world.js?v=10"></script>
 </body>
 </html>

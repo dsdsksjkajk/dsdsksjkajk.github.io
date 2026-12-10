@@ -37,8 +37,22 @@ class WorldView {
     for (const [text, lx, ly] of this.art.labels) artLabel(sctx, lx, ly, text);
     const vg = sctx.createRadialGradient(WW / 2, WH / 2, WH * 0.42, WW / 2, WH / 2, WW * 0.66); vg.addColorStop(0, 'rgba(255,236,190,0.05)'); vg.addColorStop(1, 'rgba(10,20,10,0.34)');
     sctx.fillStyle = vg; sctx.fillRect(0, 0, WW, WH);
-    this.dyn = this.art.dyn;
+    this.dyn = this.art.dyn; this.buildMinimap();
     this.render();
+  }
+  buildMinimap() {
+    const mm = $('minimap'); if (!mm) return;
+    const b = mkCanvas(mm.width, mm.height), c = b.getContext('2d'), k = mm.width / WW; c.imageSmoothingEnabled = true; c.drawImage(this.art.cv, 0, 0, mm.width, mm.height);
+    c.fillStyle = 'rgba(0,0,0,0.12)'; c.fillRect(0, 0, mm.width, mm.height); this.mmBase = b; this.mmK = k;
+  }
+  drawMinimap() {
+    const mm = $('minimap'); if (!mm || !this.mmBase) return; const c = mm.getContext('2d'), k = this.mmK, t = performance.now() / 1000;
+    c.drawImage(this.mmBase, 0, 0);
+    const mark = (sid, col) => { const r = this.T.rects[sid]; c.fillStyle = col; c.fillRect(Math.round((r[0] + r[2]) / 2 * k) - 2, Math.round((r[1] + r[3]) / 2 * k) - 2, 5, 5); c.strokeStyle = '#000'; c.lineWidth = 1; c.strokeRect(Math.round((r[0] + r[2]) / 2 * k) - 2.5, Math.round((r[1] + r[3]) / 2 * k) - 2.5, 5, 5); };
+    if (P.quests.some(q => q.done) && Math.sin(t * 5) > -0.3) mark('quests', '#ffd23f');
+    if (this.bossReady() && Math.sin(t * 5) > -0.3) mark('boss', '#ff4d4d');
+    const x = this.px * k, y = this.py * k; c.fillStyle = 'rgba(255,255,255,' + (0.3 + 0.2 * Math.sin(t * 4)) + ')'; c.beginPath(); c.arc(x, y, 5, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, 2.6, 0, 7); c.fill(); c.stroke();
   }
   keyDown(e) {
     if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
@@ -47,6 +61,9 @@ class WorldView {
     if (k === 'f11') { e.preventDefault(); toggleFullscreen(); return; }
     if (modalOpen()) { if (k === 'escape' && UI.panel) { e.preventDefault(); UI.panel.close(); } return; }
     if (MOVE_KEYS.includes(k) || k === ' ' || k === 'enter') e.preventDefault();
+    const li = D.LOADOUT_KEYS.indexOf(k);
+    if (li >= 0) { quickLoadout(li); return; }
+    if (k === 'f') { quickEat(); return; }
     this.keys.add(k);
     if (k === 'e' || k === ' ' || k === 'enter') this.interact();
     else if (k === 'i' || k === 'b') openBag();
@@ -122,6 +139,7 @@ class WorldView {
     if (d.qmark && P.quests.some(q => q.done)) artBang(c, d.qmark[0], d.qmark[1] + bob, '#ffd23f');
     if (d.bmark && this.bossReady()) artBang(c, d.bmark[0], d.bmark[1] + bob, '#ff4d4d');
     c.fillStyle = 'rgba(8,24,12,0.32)'; c.beginPath(); c.ellipse(this.px, this.py + 7, 11, 4, 0, 0, 7); c.fill();
+    if (this.frame % 3 === 0) this.drawMinimap();
     blitHero(c, heroGear(), this.px, this.py + 8, 0.5, this.moving ? Math.floor(f / 5) % 4 : -1, this.face < 0);
     const tn = performance.now();
     this.floats = this.floats.filter(q => tn - q.t0 < 1100);
@@ -132,7 +150,7 @@ class WorldView {
     const st = modalOpen() ? null : this.nearestStation(), key = st ? st[0] : null;
     if (key === this.station) return;
     this.station = key; const el = $('prompt');
-    el.hidden = !st; if (st) el.textContent = `[E]  ${st[1]}`;
+    el.hidden = !st; if (st) el.replaceChildren(h('kbd', {}, 'E'), st[1]);
     if (this.touchUi) { this.touchUi.use.hidden = !st; this.touchUi.use.textContent = st ? `Use ${st[1]}` : ''; }
   }
   updateTouch() {
@@ -165,28 +183,54 @@ function setupTouch(world) {
 }
 
 /* ---------------- HUD (HTML overlay) ---------------- */
-let hudSig = null;
+let hudSig = null, portraitSig = '';
+function bestFood() {
+  const foods = Object.entries(P.inventory).filter(([id, n]) => n > 0 && D.ITEMS[id] && D.ITEMS[id].heal).map(([id]) => id).sort((x, y) => D.ITEMS[x].heal - D.ITEMS[y].heal);
+  if (!foods.length) return null;
+  const miss = P.max_hp - P.hp, fit = foods.find(id => D.ITEMS[id].heal * 0.8 >= miss);
+  return fit || foods[foods.length - 1];
+}
+function quickEat() {
+  if (modalOpen()) return;
+  const id = bestFood();
+  if (!id) { say('You have no food to eat.', BAD); updateHud(true); return; }
+  if (P.hp >= P.max_hp && P.hunger >= 100) { say('You are already full.', INFO); updateHud(true); return; }
+  actEat(id); afterAction(); updateHud(true);
+}
+function quickLoadout(i) {
+  if (modalOpen() || !P.loadouts[i]) return;
+  if (applyLoadout(i)) { afterAction(); updateHud(true); }
+}
 function updateHud(force) {
   if (!P) return;
-  const notes = [], pres = P.prestige;
-  if (pres.count || pres.ap) notes.push(`AP ${pres.ap}`);
-  const buffs = Object.values(D.POTIONS).filter(d => d.buff && buffActive(d.buff)).length;
-  if (buffs) notes.push(`${buffs} potion effect(s)`);
+  const pres = P.prestige, lvl = fightLevel(), t = now(), badges = [];
   const rq = P.quests.filter(q => q.done).length;
-  if (rq) notes.push(`${rq} quest(s) ready!`);
-  const lvl = fightLevel(), t = now();
-  if (Object.entries(D.BOSSES).some(([i, b]) => lvl >= b.req && (P.boss_cd[i] || 0) <= t)) notes.push('boss ready');
-  if (totalLevels() >= ascendRequirement()) notes.push('can ASCEND');
+  if (rq) badges.push(['quest', `${rq} quest${rq > 1 ? 's' : ''} ready`, '#e0b44a']);
+  if (Object.entries(D.BOSSES).some(([i, b]) => lvl >= b.req && (P.boss_cd[i] || 0) <= t)) badges.push(['skull', 'Boss ready', '#d04848']);
+  if (totalLevels() >= ascendRequirement()) badges.push(['star', 'Can ASCEND', '#b44dff']);
+  const buffs = [];
+  for (const [pid, def] of Object.entries(D.POTIONS)) if (def.buff && buffActive(def.buff)) buffs.push([pid, Math.ceil((P.active_buffs[def.buff] || 0) - t)]);
+  const food = bestFood(), foodCnt = Object.entries(P.inventory).reduce((a, [id, n]) => a + (n > 0 && D.ITEMS[id] && D.ITEMS[id].heal ? n : 0), 0);
+  const gear = heroGear(), gsig = [gear.armor, gear.weapon, gear.ranged].join();
+  const lo = D.LOADOUT_KEYS.map((k, i) => { const l = P.loadouts[i]; return [k, l ? l.weapon || '' : null, loadoutMatches(l)]; });
   const recent = LOG.filter(m => t - m[0] < 9).slice(-4);
-  const sig = JSON.stringify([P.hp, P.max_hp, P.hunger, P.gold, notes, recent.map(m => [m[1], m[2]]), UI.saveState]);
+  const sig = JSON.stringify([P.hp, P.max_hp, P.hunger, P.gold, pres.ap, lvl, badges, buffs, foodCnt, !!food, gsig, lo, P.quests.map(q => [q.progress, q.target, q.done, q.text]), recent.map(m => [m[1], m[2]]), UI.saveState, modalOpen()]);
   if (sig === hudSig && !force) return;
   hudSig = sig;
+  document.body.classList.toggle('modal-open', modalOpen());
   $('hp-fill').style.width = Math.max(0, Math.min(100, P.hp / Math.max(1, P.max_hp) * 100)) + '%';
-  $('hp-text').textContent = `HP ${Math.trunc(P.hp)}/${P.max_hp}`;
+  $('hp-text').textContent = `${Math.trunc(P.hp)} / ${P.max_hp}`;
   $('hg-fill').style.width = Math.max(0, Math.min(100, P.hunger)) + '%';
-  $('hg-text').textContent = `Hunger ${Math.trunc(P.hunger)}`;
-  $('gold').textContent = `Gold ${fmt(P.gold)}`;
-  $('notes').textContent = notes.join('   ');
+  $('hg-text').textContent = `${Math.trunc(P.hunger)}`;
+  $('gold').textContent = fmt(P.gold);
+  $('ap').textContent = (pres.count || pres.ap) ? `AP ${pres.ap}` : '';
+  $('lvl').textContent = lvl;
+  if (portraitSig !== gsig) { portraitSig = gsig; paintPortrait($('portrait'), gear); }
+  $('notes').replaceChildren(...badges.map(([ic, text, col]) => { const d = h('div', { class: 'badge' }, h('img', { src: uiIcon(ic), alt: '' }), text); d.style.setProperty('--bc', col); return d; }));
+  $('buffs').replaceChildren(...buffs.map(([pid, left]) => h('div', { class: 'buff', title: D.POTIONS[pid].name + ' - ' + D.POTIONS[pid].desc }, h('img', { src: iconURL(pid), alt: '' }), h('b', {}, left >= 60 ? Math.floor(left / 60) + 'm' + String(left % 60).padStart(2, '0') : left + 's'))));
+  $('tracker').replaceChildren(...P.quests.slice(0, 3).map(q => h('div', { class: 'tq' + (q.done ? ' done' : '') }, q.done ? 'Ready: ' + q.text : q.text, h('div', { class: 'tb' }, h('i', { style: { width: Math.min(100, q.progress / Math.max(1, q.target) * 100) + '%' } })))));
+  $('eat-cnt').textContent = foodCnt || ''; $('btn-eat').classList.toggle('empty', !foodCnt);
+  $('loadouts').replaceChildren(...lo.map(([k, wp, on], i) => { const b = h('button', { class: 'slot' + (on ? ' on' : '') + (wp === null ? ' empty' : ''), title: wp === null ? `Loadout ${k} (empty) - save one in the Backpack` : `Loadout ${k}`, onclick: ev => { ev.currentTarget.blur(); quickLoadout(i); } }, h('img', { src: wp ? iconURL(wp) : uiIcon('slot') || '', alt: '' }), h('kbd', {}, k)); return b; }));
   $('savestate').textContent = UI.saveState || '';
   $('log').replaceChildren(...recent.map(m => h('div', { style: { color: m[2] } }, m[1])));
 }
@@ -406,10 +450,10 @@ function startGame() {
     setInterval(() => updateHud(), 250);
     document.addEventListener('visibilitychange', () => { if (document.hidden && UI.dirty) saveNow({ keepalive: true }); });
     window.addEventListener('pagehide', () => { if (UI.dirty) saveNow({ keepalive: true }); });
-    for (const [id, fn] of [['btn-bag', openBag], ['btn-stats', openStats], ['btn-full', toggleFullscreen], ['btn-menu', openMenu]]) $(id).addEventListener('click', ev => { if (ev && ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur(); fn(); });
+    for (const [id, fn] of [['btn-bag', openBag], ['btn-stats', openStats], ['btn-full', toggleFullscreen], ['btn-menu', openMenu], ['btn-eat', quickEat]]) $(id).addEventListener('click', ev => { if (ev && ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur(); fn(); });
   }
   if (IS_TOUCH && !world.touchUi) setupTouch(world);
-  world.resize();
+  applyUiIcons(); world.resize();
   const report = processIdleTime(); refreshMaxHp(); ensureQuests();
   showWhatsNew();
   say(IS_TOUCH ? 'Welcome! Drag the stick to walk and tap USE at a building.' : 'Welcome! Walk with WASD / arrow keys and press E at a building.', INFO);
