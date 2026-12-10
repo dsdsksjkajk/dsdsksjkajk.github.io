@@ -213,7 +213,12 @@ function bFarm() {
 }
 function bShop() {
   const mult = goldMultiplier(), sellable = sellableItems();
-  const rows = [{ title: `Sell everything   (${Object.keys(sellable).length} item types)`, buttons: [['Sell ALL', () => actSell(null), Object.keys(sellable).length > 0]] }];
+  const sp = surplusPlan(), total = Object.entries(sellable).reduce((a, [i, q]) => a + Math.trunc(q * D.ITEMS[i].value * mult), 0);
+  const rows = [
+    { title: `Sell surplus   (${sp.types} item types, +${fmt(sp.gold)}g)`, sub: `Safe: keeps ${SURPLUS_KEEP} of every crafting material, plus all food, arrows and gear.`,
+      buttons: [['Sell surplus', actSellSurplus, sp.types > 0]] },
+    { title: `Sell everything   (${Object.keys(sellable).length} item types, +${fmt(total)}g)`, sub: 'Includes crafting materials such as Boss Essence and Dragon Scales.',
+      buttons: [['Sell ALL', () => (window.confirm(`Sell EVERYTHING for ${fmt(total)}g? This includes crafting materials.`) ? actSell(null) : null), Object.keys(sellable).length > 0]] }];
   Object.entries(sellable).sort((a, b) => D.ITEMS[b[0]].value - D.ITEMS[a[0]].value).forEach(([i, q]) => {
     const unit = Math.trunc(D.ITEMS[i].value * mult);
     rows.push({ icon: i, title: `${itemName(i)}   x${q}`, sub: `${unit}g each   =   ${unit * q}g total`, buttons: [['Sell', () => actSell(i), true]] });
@@ -389,6 +394,15 @@ function bStats() {
   for (const [key, label] of Object.entries(D.MACHINES)) rows.push({ title: `${label}   x${P.automation[key]}`, sub: `Efficiency Lv ${P.auto_eff[key]}` });
   return { header: 'Character', rows };
 }
+function bChangelog() {
+  const rows = [];
+  CHANGELOG.forEach((e, i) => {
+    rows.push({ section: `Version ${e.v}${e.date ? '  -  ' + e.date : ''}${i === 0 ? '   (current)' : ''}` });
+    for (const it of e.items) rows.push({ title: '\u2022 ' + it });
+  });
+  return { header: 'Update log', rows };
+}
+const openChangelog = () => openPanel('changelog', "Update log", bChangelog);
 function openPanel(key, title, builder, opts) {
   if (UI.panel) { if (UI.panel.key === key) { UI.panel.refresh(); return UI.panel; } UI.panel.close(); }
   return new Panel(key, title, builder, opts).init();
@@ -439,17 +453,13 @@ class BattleUI {
   /* --- drawing --- */
   draw() {
     this.t += 1;
-    const p = this.pen, c = p.c, boss = !!this.b.bossId, e = this.b.enemy;
-    const top = boss ? [30, 20, 50] : [110, 170, 230], bot = boss ? [80, 50, 90] : [190, 225, 245];
-    for (let i = 0; i < 18; i++) {
-      const f = i / 17, col = `rgb(${top.map((v, k) => Math.trunc(v + (bot[k] - v) * f)).join(',')})`;
-      p.R(0, i * 15, BW, i * 15 + 16, col);
-    }
-    p.R(0, 270, BW, BH, boss ? '#2b2438' : '#4f8a3c');
-    for (const ex of [170, 540]) p.O(ex - 70, 273, ex + 70, 299, boss ? '#1a1424' : '#1d2b18');
+    const p = this.pen, c = p.c, e = this.b.enemy;
+    c.imageSmoothingEnabled = false; c.drawImage(backdropFor(this.b), 0, 0, BW, BH);
+    animLayer(c, this.b, this.t, 'back');
     const bob = Math.sin(this.t / 20) * 3;
-    drawHero(p, 170 + this.hx, 235 + bob, 2.6, heroGear());
-    drawEnemy(p, e.sprite, 540 + this.ex, 232 - bob, e.sprite.scale || 1.5);
+    blitHero(c, heroGear(), 170 + this.hx, 276 + bob * 0.5, 1.25, -1, false);
+    blitEnemy(c, e.sprite, 540 + this.ex, 278 - bob, e.sprite.scale || 1.5);
+    animLayer(c, this.b, this.t, 'front');
     if (this.shield > this.t) { c.beginPath(); c.ellipse(170, 220, 60, 70, 0, 0, Math.PI * 2); c.strokeStyle = '#4fd1ff'; c.lineWidth = 4; c.stroke(); }
     if (this.proj) p.L(this.proj.x, this.proj.y, this.proj.x + 30, this.proj.y, '#e8e0c0', 3);
     this.hud(p);

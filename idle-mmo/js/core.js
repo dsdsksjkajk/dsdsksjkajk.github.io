@@ -443,6 +443,39 @@ function actSell(id) {
   sanitizeEquipment(); track('sold_gold', payout);
   say(`Sold for ${payout}g`, GOLD); return `+${payout}g`;
 }
+/* safe selling: keep a reserve of anything still useful (materials, food, ammo, gear) */
+const SURPLUS_KEEP = 100;
+let _keepers = null;
+function keeperIds() {
+  if (_keepers) return _keepers;
+  const k = new Set();
+  for (const c of D.CRAFT) for (const i of Object.keys(c.cost)) k.add(i);
+  for (const b of D.BREW) for (const i of Object.keys(b.cost)) k.add(i);
+  for (const m of D.SMELT) { k.add(m[0]); k.add(m[1]); }
+  for (const c of D.COOK) { k.add(c.raw); k.add(c.cooked); }
+  for (const c of D.CROPS) { k.add(c.seed); k.add(c.item); }
+  for (const [i, d] of Object.entries(D.ITEMS)) if (d.heal !== undefined || d.ammo !== undefined) k.add(i);
+  for (const i of Object.keys(D.EQUIPMENT)) k.add(i);
+  return (_keepers = k);
+}
+function surplusPlan() {
+  const mult = goldMultiplier(), plan = {};
+  for (const [i, q] of Object.entries(sellableItems())) {
+    const keepAll = D.ITEMS[i].heal !== undefined || D.ITEMS[i].ammo !== undefined || D.EQUIPMENT[i];
+    const sell = keepAll ? 0 : keeperIds().has(i) ? Math.max(0, q - SURPLUS_KEEP) : q;
+    if (sell > 0) plan[i] = sell;
+  }
+  const gold = Object.entries(plan).reduce((a, [i, n]) => a + Math.trunc(n * D.ITEMS[i].value * mult), 0);
+  return { plan, gold, types: Object.keys(plan).length };
+}
+function actSellSurplus() {
+  const { plan } = surplusPlan(), mult = goldMultiplier();
+  if (!Object.keys(plan).length) return null;
+  let payout = 0;
+  for (const [i, n] of Object.entries(plan)) { payout += Math.trunc(n * D.ITEMS[i].value * mult); P.inventory[i] -= n; }
+  P.gold += payout; P.stats.gold_earned += payout; track('sold_gold', payout);
+  say(`Sold surplus for ${payout}g`, GOLD); return `+${payout}g`;
+}
 /* equipment & loadouts */
 function actEquip(id) {
   const d = D.EQUIPMENT[id];

@@ -7,13 +7,14 @@ const WORKERS = [
   ['auto_fisher', '#3b8fd9', 2 * CELL, 12 * CELL + 14], ['auto_scavenger', '#b3322b', 20 * CELL, 12 * CELL + 14],
 ];
 const WALK_SPEED = 150;
+const IS_TOUCH = (typeof window !== 'undefined') && ((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || /[?&]touch=1/.test(location.search));
 const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
 
 class WorldView {
   constructor(cv) {
     this.cv = cv; this.ctx = cv.getContext('2d'); this.T = buildTerrain();
     this.px = 15 * CELL; this.py = 10 * CELL; this.keys = new Set(); this.frame = 0; this.last = performance.now();
-    this.floats = []; this.flameCol = []; this.station = null; this.hudSig = null; this.scale = 1; this.staticCv = null;
+    this.joy = { x: 0, y: 0 }; this.touchUi = null; this.floats = []; this.flameCol = []; this.moving = false; this.face = 1; this.station = null; this.hudSig = null; this.scale = 1; this.staticCv = null;
     this.resize();
     window.addEventListener('resize', () => this.resize());
     document.addEventListener('fullscreenchange', () => setTimeout(() => this.resize(), 50));
@@ -29,9 +30,14 @@ class WorldView {
     if (this.staticCv && this.cv.width === cw) return;
     this.cv.width = cw; this.cv.height = ch; this.scale = cw / WW;
     this.staticCv = document.createElement('canvas'); this.staticCv.width = cw; this.staticCv.height = ch;
-    const sctx = this.staticCv.getContext('2d'); sctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
-    this.dyn = { flames: [], waves: [], bubbles: [], farm: null, qmark: null, bmark: null, crystal: null };
-    drawWorldStatic(new Pen(sctx), this.T, this.dyn);
+    const sctx = this.staticCv.getContext('2d');
+    if (!this.art) this.art = buildWorldArt(this.T);
+    sctx.drawImage(upscaleTo(this.art.cv, cw, ch), 0, 0);
+    sctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+    for (const [text, lx, ly] of this.art.labels) artLabel(sctx, lx, ly, text);
+    const vg = sctx.createRadialGradient(WW / 2, WH / 2, WH * 0.42, WW / 2, WH / 2, WW * 0.66); vg.addColorStop(0, 'rgba(255,236,190,0.05)'); vg.addColorStop(1, 'rgba(10,20,10,0.34)');
+    sctx.fillStyle = vg; sctx.fillRect(0, 0, WW, WH);
+    this.dyn = this.art.dyn;
     this.render();
   }
   keyDown(e) {
@@ -55,11 +61,14 @@ class WorldView {
     return false;
   }
   move(dt) {
-    const k = this.keys;
-    const dx = ((k.has('d') || k.has('arrowright')) ? 1 : 0) - ((k.has('a') || k.has('arrowleft')) ? 1 : 0);
-    const dy = ((k.has('s') || k.has('arrowdown')) ? 1 : 0) - ((k.has('w') || k.has('arrowup')) ? 1 : 0);
-    if (!dx && !dy) return;
-    const norm = Math.hypot(dx, dy), step = WALK_SPEED * dt;
+    const k = this.keys, j = this.joy, jm = Math.hypot(j.x, j.y);
+    let dx = ((k.has('d') || k.has('arrowright')) ? 1 : 0) - ((k.has('a') || k.has('arrowleft')) ? 1 : 0);
+    let dy = ((k.has('s') || k.has('arrowdown')) ? 1 : 0) - ((k.has('w') || k.has('arrowup')) ? 1 : 0);
+    let power = 1;
+    if (!dx && !dy && jm > 0.2) { dx = j.x; dy = j.y; power = Math.min(1, jm); }   /* analog touch stick */
+    if (!dx && !dy) { this.moving = false; return; }
+    this.moving = true; if (dx) this.face = dx > 0 ? 1 : -1;
+    const norm = Math.hypot(dx, dy), step = WALK_SPEED * dt * power;
     const nx = this.px + dx / norm * step, ny = this.py + dy / norm * step;
     if (!this.blockedAt(nx, this.py)) this.px = nx;
     if (!this.blockedAt(this.px, ny)) this.py = ny;
@@ -78,41 +87,42 @@ class WorldView {
   interact() { const st = this.nearestStation(); if (st) STATION_ACTIONS[st[0]](); }
   loop(t) {
     const dt = Math.min(0.08, (t - this.last) / 1000); this.last = t; this.frame++;
-    if (modalOpen()) this.keys.clear();
+    if (modalOpen()) { this.keys.clear(); this.joy = { x: 0, y: 0 }; }
     else { this.move(dt); this.render(); }
-    this.updatePrompt();
+    this.updatePrompt(); this.updateTouch();
     requestAnimationFrame(tt => this.loop(tt));
   }
   render() {
     const c = this.ctx, pen = new Pen(c), f = this.frame, ts = f * 0.033, d = this.dyn;
     c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(this.staticCv, 0, 0);
     c.setTransform(this.scale, 0, 0, this.scale, 0, 0);
-    if (f % 6 === 0 || !this.flameCol.length) this.flameCol = d.flames.map(() => choice(['#ff9f1c', '#ffbf3c', '#ff7a1c', '#ffe066']));
-    d.flames.forEach((r, i) => pen.O(r[0], r[1], r[2], r[3], this.flameCol[i]));
-    for (const [x, y] of d.waves) { const off = Math.sin(ts * 2.2 + x) * 5; pen.L(x + off, y, x + 22 + off, y, '#bfe3ff', 2); }
-    for (const [x, y, ph, col] of d.bubbles) { const by = y - (((ts * 0.8) + ph) % 1) * 18; pen.O(x, by, x + 7, by + 7, col); }
+    c.imageSmoothingEnabled = false;
+    for (const [x, y, ph] of d.flames) { const fr = flameFrames()[(Math.floor(f / 5) + Math.round(ph * 3)) % 3]; c.drawImage(fr, Math.round(x - 4 * PXS), Math.round(y - 10 * PXS), fr.width * PXS, fr.height * PXS); }
+    for (const [x, y] of d.waves) { const off = Math.sin(ts * 1.6 + x) * 4, a = 0.35 + 0.3 * Math.sin(ts * 2 + y); c.fillStyle = `rgba(230,248,255,${a})`; c.fillRect(Math.round((x + off) / 2) * 2, Math.round(y / 2) * 2, 10, 2); c.fillRect(Math.round((x + off) / 2) * 2 + 4, Math.round(y / 2) * 2 + 2, 6, 2); }
+    for (const [x, y, ph, col] of d.bubbles) { const k = ((ts * 0.55) + ph) % 1, by = y - k * 26, bx = x + Math.sin(k * 9 + ph * 5) * 3, r = 1.5 + k * 1.6; c.globalAlpha = 0.85 * (1 - k * 0.8); c.fillStyle = col; c.beginPath(); c.arc(bx, by, r, 0, 7); c.fill(); c.globalAlpha = 1; }
+    for (const [x, y, ph] of d.sparks) { const t = (ts * 0.7 + ph) % 3; if (t < 0.25) { c.fillStyle = '#fff6c0'; c.fillRect(Math.round(x), Math.round(y - 4), 2, 2); c.fillRect(Math.round(x) - 2, Math.round(y - 3), 6, 0.8); c.fillRect(Math.round(x) + 0.6, Math.round(y - 6), 0.8, 6); } }
     if (d.crystal) {
-      const [x, y] = d.crystal, glow = (Math.sin(ts * 2.5) + 1) / 2, ready = totalLevels() >= ascendRequirement();
-      const base = ready ? [200, 140, 255] : [155, 89, 255], k = glow * (ready ? 0.7 : 0.25);
-      pen.P([x + 32, y + 4, x + 42, y + 28, x + 32, y + 44, x + 22, y + 28], `rgb(${base.map(v => Math.trunc(v + (255 - v) * k)).join(',')})`, '#e0b3ff');
+      const [x, y] = d.crystal, glow = (Math.sin(ts * 2.5) + 1) / 2, ready = totalLevels() >= ascendRequirement(), cs = crystalSprite(ready), cy = y - 6 + Math.sin(ts * 2) * 2;
+      c.fillStyle = ready ? `rgba(220,170,255,${0.1 + glow * 0.18})` : `rgba(170,110,255,${0.05 + glow * 0.08})`; c.beginPath(); c.ellipse(x + 32, cy + 30, 30, 36, 0, 0, 7); c.fill();
+      c.drawImage(cs, Math.round(x + 32 - cs.width), Math.round(cy), cs.width * PXS, cs.height * PXS);
     }
     const patch = P.farm_patch;
     if (patch.crop !== 'None' && d.farm) {
-      const [x, y, w, h] = d.farm, ready = now() >= patch.ready_at, dragon = patch.crop === 'Dragon Scale';
+      const [x, y, w, h] = d.farm, ready = now() >= patch.ready_at, dragon = patch.crop === 'Dragon Scale', cs = cropSprite(ready ? (dragon ? 'dragon' : 'golden') : 'sprout');
       for (let j = 1; j < 5; j++) for (let i = 0; i < 6; i++) {
         const sx = x + 16 + i * 20, sy = y + j * h / 5 - 4;
-        if (ready) { pen.O(sx - 6, sy - 12, sx + 6, sy, dragon ? '#e5484d' : '#ffd23f'); pen.L(sx, sy, sx, sy + 6, '#3a8a35', 2); }
-        else pen.O(sx - 3, sy - 5, sx + 3, sy, '#5fd35f');
+        c.drawImage(cs, Math.round(sx - cs.width), Math.round(sy + 6 - cs.height * PXS), cs.width * PXS, cs.height * PXS);
       }
     }
     for (const [key, color, bx, by] of WORKERS) {
       const n = Math.min(5, P.automation[key] || 0);
-      for (let i = 0; i < n; i++) drawWorker(pen, bx + i * 28 + 10 + Math.sin(ts * 3 + i * 1.7) * 6, by, color);
+      for (let i = 0; i < n; i++) { const wx = bx + i * 28 + 10 + Math.sin(ts * 3 + i * 1.7) * 6, ws = workerSprite(color, Math.floor(f / 8 + i) % 2); c.fillStyle = 'rgba(8,24,12,0.3)'; c.beginPath(); c.ellipse(wx, by + 6, 8, 3, 0, 0, 7); c.fill(); c.drawImage(ws, Math.round(wx - ws.width), Math.round(by + 6 - ws.height * PXS), ws.width * PXS, ws.height * PXS); }
     }
     const bob = Math.sin(ts * 6) * 3;
-    if (d.qmark && P.quests.some(q => q.done)) pen.T(d.qmark[0], d.qmark[1] + bob, '!', '#ffd23f', 24);
-    if (d.bmark && this.bossReady()) pen.T(d.bmark[0], d.bmark[1] + bob, '!', '#ff4d4d', 24);
-    drawHero(pen, this.px, this.py, 1, heroGear());
+    if (d.qmark && P.quests.some(q => q.done)) artBang(c, d.qmark[0], d.qmark[1] + bob, '#ffd23f');
+    if (d.bmark && this.bossReady()) artBang(c, d.bmark[0], d.bmark[1] + bob, '#ff4d4d');
+    c.fillStyle = 'rgba(8,24,12,0.32)'; c.beginPath(); c.ellipse(this.px, this.py + 7, 11, 4, 0, 0, 7); c.fill();
+    blitHero(c, heroGear(), this.px, this.py + 8, 0.5, this.moving ? Math.floor(f / 5) % 4 : -1, this.face < 0);
     const tn = performance.now();
     this.floats = this.floats.filter(q => tn - q.t0 < 1100);
     for (const q of this.floats) { const k = (tn - q.t0) / 1100; c.globalAlpha = 1 - k * k; pen.T(q.x, q.y - k * 40, q.text, q.color, 14); c.globalAlpha = 1; }
@@ -123,7 +133,35 @@ class WorldView {
     if (key === this.station) return;
     this.station = key; const el = $('prompt');
     el.hidden = !st; if (st) el.textContent = `[E]  ${st[1]}`;
+    if (this.touchUi) { this.touchUi.use.hidden = !st; this.touchUi.use.textContent = st ? `Use ${st[1]}` : ''; }
   }
+  updateTouch() {
+    const t = this.touchUi; if (!t) return;
+    const open = modalOpen(); if (t.root.hidden !== open) { t.root.hidden = open; document.body.classList.toggle('modal-open', open); if (open) t.reset(); }
+  }
+}
+
+/* ---------------- touch controls (phones / tablets) ---------------- */
+function setupTouch(world) {
+  const root = $('touch'), joy = $('joy'), knob = joy.firstElementChild, use = $('btn-use'), R = 46;
+  document.body.classList.add('touch'); root.hidden = false;
+  let id = null, cx = 0, cy = 0;
+  const setKnob = (dx, dy) => { knob.style.transform = `translate(${dx}px,${dy}px)`; };
+  const reset = () => { id = null; setKnob(0, 0); world.joy = { x: 0, y: 0 }; };
+  const upd = e => {
+    let dx = e.clientX - cx, dy = e.clientY - cy; const d = Math.hypot(dx, dy);
+    if (d > R) { dx = dx / d * R; dy = dy / d * R; }
+    setKnob(dx, dy); world.joy = { x: dx / R, y: dy / R };
+  };
+  joy.addEventListener('pointerdown', e => {
+    e.preventDefault(); id = e.pointerId;
+    try { joy.setPointerCapture(id); } catch (err) { /* not fatal */ }
+    const r = joy.getBoundingClientRect(); cx = r.left + r.width / 2; cy = r.top + r.height / 2; upd(e);
+  });
+  joy.addEventListener('pointermove', e => { if (e.pointerId === id) upd(e); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) joy.addEventListener(ev, e => { if (e.pointerId === id) reset(); });
+  use.addEventListener('pointerdown', e => { e.preventDefault(); world.interact(); });
+  world.touchUi = { root, use, reset };
 }
 
 /* ---------------- HUD (HTML overlay) ---------------- */
@@ -331,6 +369,7 @@ async function logout() {
 function bMenu() {
   return { header: `Account: ${Net.user}`, rows: [
     { title: 'Your progress is stored on the server', sub: `Status: ${UI.saveState || 'ok'}. It also saves automatically every few seconds.` },
+    { title: `Update log   (version ${CHANGELOG[0].v})`, sub: 'See what changed in each update.', buttons: [['Open', () => { openChangelog(); return null; }, true]] },
     { title: 'Save now', buttons: [['Save', () => { saveNow(); return null; }, true]] },
     { title: 'Fullscreen (F11)', buttons: [['Toggle', () => { toggleFullscreen(); return null; }, true]] },
     { section: 'Account' },
@@ -342,6 +381,16 @@ function bMenu() {
 const openMenu = () => openPanel('menu', 'Menu', bMenu);
 const openBag = () => openPanel('bag', 'Backpack', bBag);
 const openStats = () => openPanel('stats', 'Character', bStats);
+
+/* one-time "What's new" popup per player per version (brand-new accounts skip it) */
+function showWhatsNew() {
+  const latest = CHANGELOG[0].v; let seen = null;
+  try { seen = localStorage.getItem('idlemmo_seen_ver'); } catch (e) { /* ignore */ }
+  if (seen === latest) return;
+  try { localStorage.setItem('idlemmo_seen_ver', latest); } catch (e) { /* ignore */ }
+  const fresh = P.stats.kills === 0 && P.stats.gold_earned === 0 && Object.values(P.xp).every(x => !x);
+  if (!fresh) openChangelog();
+}
 
 /* ---------------- startup ---------------- */
 let world = null;
@@ -359,9 +408,11 @@ function startGame() {
     window.addEventListener('pagehide', () => { if (UI.dirty) saveNow({ keepalive: true }); });
     for (const [id, fn] of [['btn-bag', openBag], ['btn-stats', openStats], ['btn-full', toggleFullscreen], ['btn-menu', openMenu]]) $(id).addEventListener('click', ev => { if (ev && ev.currentTarget && ev.currentTarget.blur) ev.currentTarget.blur(); fn(); });
   }
+  if (IS_TOUCH && !world.touchUi) setupTouch(world);
   world.resize();
   const report = processIdleTime(); refreshMaxHp(); ensureQuests();
-  say('Welcome! Walk with WASD / arrow keys and press E at a building.', INFO);
+  showWhatsNew();
+  say(IS_TOUCH ? 'Welcome! Drag the stick to walk and tap USE at a building.' : 'Welcome! Walk with WASD / arrow keys and press E at a building.', INFO);
   if (report.length) openPanel('away', 'While you were away', () => ({ header: '', rows: report.map(t => ({ title: t })) }));
   updateHud(true); UI.dirty = true;
 }

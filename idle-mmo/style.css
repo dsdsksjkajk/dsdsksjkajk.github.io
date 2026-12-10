@@ -88,3 +88,42 @@ button{font:inherit;cursor:pointer}
 /* ---------- fatal overlay ---------- */
 #fatal{position:fixed;inset:0;z-index:50;background:#000d;display:flex;align-items:center;justify-content:center;padding:20px}
 #fatal .card{max-width:440px}
+
+/* ---------- touch / small screens ---------- */
+body.touch{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+body.touch #wrap{touch-action:none;overscroll-behavior:none}
+body.touch #help,body.touch #prompt{display:none !important}
+body.touch.modal-open #toolbar{display:none}
+@media (orientation:portrait){
+  /* tall screen: the black band above/below the map holds the HUD and buttons, so nothing covers the map */
+  body.touch #stage{font-size:clamp(11px,2.8vw,20px)}
+  body.touch #hud{position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);font-size:15px;background:transparent;padding:.4em .8em}
+  body.touch #toolbar{position:fixed;top:auto;right:auto;left:50%;transform:translateX(-50%);
+    bottom:calc(env(safe-area-inset-bottom,0px) + 14px);gap:.5em;z-index:5}
+}
+@media (orientation:landscape){
+  /* wide screen: buttons live in the side margins */
+  body.touch #toolbar{position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);right:calc(env(safe-area-inset-right,0px) + 8px);
+    left:auto;bottom:auto;transform:none;flex-direction:column;gap:.4em;z-index:5}
+  #btn-use{bottom:calc(env(safe-area-inset-bottom,0px) + 18px)}
+  #joy{bottom:calc(env(safe-area-inset-bottom,0px) + 18px);width:112px;height:112px}
+}
+body.touch #toolbar button{padding:.7em 1em;font-size:14px;background:#10141ce0;border:1px solid #3a4560}
+#touch{position:fixed;inset:0;pointer-events:none;z-index:4}
+#joy{position:absolute;left:calc(env(safe-area-inset-left,0px) + 22px);bottom:calc(env(safe-area-inset-bottom,0px) + 70px);
+  width:128px;height:128px;border-radius:50%;background:#10141c99;border:2px solid #ffffff55;pointer-events:auto;touch-action:none}
+#joy i{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;
+  background:#5aa9ffcc;border:2px solid #fff;will-change:transform}
+#btn-use{position:absolute;right:calc(env(safe-area-inset-right,0px) + 22px);bottom:calc(env(safe-area-inset-bottom,0px) + 84px);
+  min-width:112px;max-width:46vw;min-height:84px;padding:.6em 1em;border-radius:42px;border:2px solid #fff;background:#3d7de0f0;color:#fff;
+  font-weight:800;font-size:16px;line-height:1.15;pointer-events:auto;touch-action:none;box-shadow:0 4px 16px #0008}
+#btn-use:active{background:#5b95f0}
+@media (pointer:coarse),(max-width:720px){
+  #modal-root{position:fixed;inset:0;font-size:clamp(14px,3.8vw,18px);z-index:10}
+  .modal{width:min(96%,720px);max-height:94%}
+  .row button,.card button,#fatal button,.bbar button{min-height:2.6em}
+  .row{flex-wrap:wrap}
+  .rl{flex:1 1 55%}
+  .rb{flex:1 1 100%;max-width:100%;justify-content:flex-end}
+  .x{font-size:1.5em;padding:.1em .6em}
+}

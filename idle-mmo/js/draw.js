@@ -68,14 +68,14 @@ function drawHero(pen, cx, cy, s, g) {
 }
 
 /* ---------------- enemies ---------------- */
-function drawEnemy(pen, sp, cx, cy, scale) {
+function drawEnemy(pen, sp, cx, cy, scale, noShadow) {
   const s = scale !== undefined ? scale : (sp.scale || 1.5), k = sp.kind;
   const c1 = sp.c1 || '#888888', c2 = sp.c2 || '#cccccc';
   const O = (a, b, c, d, f, o, w) => pen.O(cx + a * s, cy + b * s, cx + c * s, cy + d * s, f, o, w);
   const R = (a, b, c, d, f) => pen.R(cx + a * s, cy + b * s, cx + c * s, cy + d * s, f);
   const Pg = (pts, f) => { const o = []; for (const p of pts) o.push(cx + p[0] * s, cy + p[1] * s); pen.P(o, f); };
   const L = (a, b, c, d, col, w = 2) => pen.L(cx + a * s, cy + b * s, cx + c * s, cy + d * s, col, Math.max(1, w * s));
-  O(-34, 20, 34, 34, '#000000');
+  if (!noShadow) O(-34, 20, 34, 34, '#000000');
   if (k === 'slime') {
     O(-30, -24, 30, 24, c1, '#2e6b2e', 2); O(-18, -16, -2, -4, '#d6ffd6');
     O(-14, -6, -4, 6, '#ffffff'); O(6, -6, 16, 6, '#ffffff'); O(-11, -2, -6, 4, '#111111'); O(9, -2, 14, 4, '#111111');
@@ -185,7 +185,8 @@ function drawIcon(pen, spec, cx, cy, s = 1) {
   }
 }
 const iconCache = {};
-function iconURL(id) {     // data-URL of a 46x46 icon (cached)
+function iconURL(id) { return artIconURL(id); }
+function iconURLOld(id) {
   if (!iconCache[id]) {
     const cv = document.createElement('canvas'); cv.width = cv.height = 46;
     drawIcon(new Pen(cv.getContext('2d')), iconSpec(id), 23, 23, 1);
@@ -194,7 +195,8 @@ function iconURL(id) {     // data-URL of a 46x46 icon (cached)
   return iconCache[id];
 }
 const spriteCache = {};
-function spriteURL(sp) {   // data-URL of a small monster picture (cached)
+function spriteURL(sp) { return artSpriteURL(sp); }
+function spriteURLOld(sp) {
   const key = JSON.stringify(sp);
   if (!spriteCache[key]) {
     const cv = document.createElement('canvas'); cv.width = cv.height = 56;
