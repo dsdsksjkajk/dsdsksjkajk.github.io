@@ -1,219 +1,108 @@
-// FlatMMO live map viewer. Listens to /players (and /heat when the heatmap is on) in Firebase Realtime Database.
-const C = window.LIVE_CONFIG || {};
-const FB = C.firebase || {};
-const MAP_BASE = C.mapImageBase || 'https://flatmmo.com/images/maps/';
-const PX_PER_TILE = C.imagePxPerTile || 64;
-const OFFLINE_S = C.offlineAfterSeconds || 45;
-const HIDE_MIN = C.hideAfterMinutes || 60;
-const WORLD = Object.assign({ origin: [1000, 1000], yUp: true, mapW: 24, mapH: 14, maps: [] }, C.world || {});
-const TRAIL_MAX = 400;
+import { FIREBASE_CONFIG, MAP_IMAGE_BASE, IMAGE_PX_PER_TILE, OFFLINE_AFTER_SECONDS } from './config.js';
 
-const ACCENT = '#E8A33D', OTHER = '#6FB7E8', OFF = '#8B8F98', BG = '#0E1013';
-
-const $ = id => document.getElementById(id);
-const canvas = $('map');
+const canvas = document.getElementById('map');
 const ctx = canvas.getContext('2d');
-const listEl = $('list'), bannerEl = $('banner'), followBtn = $('follow'), heatBtn = $('heat'), countEl = $('count');
-
-// ---------- World / map spaces ----------
-// Overworld maps (mXXXX_YYYY) share one big "world" coordinate space; anything else (houses, dungeons) is its own space.
-const GRID_RE = /^m(\d{4})_(\d{4})$/;
-const PARENT_RE = /^(m\d{4}_\d{4})_/;
-function gridOffset(map) {
-    const m = GRID_RE.exec(map || '');
-    if (!m) return null;
-    const row = WORLD.yUp ? WORLD.origin[1] - +m[2] : +m[2] - WORLD.origin[1];   // higher y number = further north
-    return { x: (+m[1] - WORLD.origin[0]) * WORLD.mapW, y: row * WORLD.mapH };
-}
-function spaceOf(map) { return gridOffset(map) ? 'world' : (map || '?'); }
-function toSpace(map, x, y) { const o = gridOffset(map); return o ? { x: o.x + x, y: o.y + y } : { x, y }; }
-function parentMap(map) { const m = PARENT_RE.exec(map || ''); return m && gridOffset(m[1]) ? m[1] : null; }
+const listEl = document.getElementById('list');
+const bannerEl = document.getElementById('banner');
+const followBtn = document.getElementById('follow');
 
 // ---------- State ----------
-const players = new Map();   // key -> { data, space, from, to, disp, start, dur, trail, lastArrival, path }
-const mapImages = new Map(); // map -> { img, ok, failed, w, h }
-const areaByMap = new Map(); // map -> area name, learned from players
-let heatData = null;         // { mapKey: { name: "x,y x,y" } } for today
-let showHeat = false;
-let selected = null, userPicked = false, follow = true, forceWorld = false;
-let errorText = null;
-let serverOffset = 0;
-const cam = { x: 12, y: 7, zoom: 40 };
-let viewSpace = 'world', fittedFor = null;
+const players = new Map();          // key -> { data, from, to, start, dur, disp, trail, lastArrival }
+const mapImages = new Map();        // mapName -> { img, ok, w, h } (w/h in tiles)
+let serverOffset = 0;               // ms, server time - local time
+let selected = null;
+let follow = true;
+const cam = { x: 12, y: 7, zoom: 40, fittedFor: null };
 let W = 0, H = 0, DPR = 1;
 
 const params = new URLSearchParams(location.search);
-const DEMO = params.has('demo') || !FB.apiKey || FB.apiKey.startsWith('PASTE');
-let wantFollow = (params.get('follow') || '').toLowerCase() || null;
+const DEMO = params.has('demo') || FIREBASE_CONFIG.apiKey.startsWith('PASTE');
 
 // ---------- Data in ----------
-function parsePath(map, s) {
-    if (!s) return [];
-    const out = [];
-    for (const pair of String(s).split(' ')) {
-        const [a, b] = pair.split(',').map(Number);
-        if (isFinite(a) && isFinite(b)) out.push(toSpace(map, a, b));
-    }
-    return out;
-}
-
-// d = { name, map, x, y, tx, ty, online, t (our clock), area, act, hp, mhp, lvl, path }
-function upsert(key, d) {
-    if (typeof d.x !== 'number' || typeof d.y !== 'number') return;
+function onPlayers(all) {
     const now = performance.now();
-    const space = spaceOf(d.map);
-    const pos = toSpace(d.map, d.x, d.y);
-    if (d.area) areaByMap.set(d.map, d.area);
-    let p = players.get(key);
-    if (!p) {
-        p = { data: d, space, from: { ...pos }, to: { ...pos }, disp: { ...pos }, start: now, dur: 1, trail: [], lastArrival: now, path: [] };
-        players.set(key, p);
-    } else {
-        const gap = now - p.lastArrival;
-        const jumped = p.space !== space || Math.hypot(p.to.x - pos.x, p.to.y - pos.y) > 3;
-        if (jumped) {   // changed space or teleported: snap, and don't draw a line across the map
-            p.disp = { ...pos };
-            if (p.trail.length) p.trail.push(null);   // break in the trail
+    const seen = new Set();
+    for (const [key, d] of Object.entries(all || {})) {
+        if (typeof d?.x !== 'number' || typeof d?.y !== 'number') continue;
+        seen.add(key);
+        let p = players.get(key);
+        if (!p) {
+            p = { data: d, from: { x: d.x, y: d.y }, to: { x: d.x, y: d.y }, disp: { x: d.x, y: d.y }, start: now, dur: 1, trail: [], lastArrival: now };
+            players.set(key, p);
+        } else {
+            const mapChanged = p.data.map !== d.map;
+            const gap = now - p.lastArrival;
+            if (mapChanged) {
+                p.from = { x: d.x, y: d.y }; p.disp = { x: d.x, y: d.y }; p.trail = [];
+            } else {
+                p.from = { ...p.disp };
+            }
+            p.to = { x: d.x, y: d.y };
+            p.start = now;
+            // Animate over roughly the time between updates, so movement looks continuous.
+            p.dur = Math.max(80, Math.min(400, gap));
+            p.lastArrival = now;
+            p.data = d;
+            const last = p.trail[p.trail.length - 1];
+            if (last && Math.hypot(last.x - d.x, last.y - d.y) > 3) {  // teleport: don't draw a line across the map
+                p.trail = []; p.from = { x: d.x, y: d.y }; p.disp = { x: d.x, y: d.y };
+            }
+            if (!p.trail.length || !last || Math.hypot(last.x - d.x, last.y - d.y) > 0.4) {
+                p.trail.push({ x: d.x, y: d.y });
+                if (p.trail.length > 60) p.trail.shift();
+            }
         }
-        p.space = space;
-        p.from = { ...p.disp };
-        p.to = { ...pos };
-        p.start = now;
-        p.dur = Math.max(80, Math.min(400, gap));   // animate over about the time between updates
-        p.lastArrival = now;
-        p.data = d;
+        if (!selected) selected = key;
     }
-    p.path = d.online === false ? [] : parsePath(d.map, d.path);
-    const last = p.trail[p.trail.length - 1];
-    if (!last || last.s !== space || Math.hypot(last.x - pos.x, last.y - pos.y) > 0.4) {
-        p.trail.push({ s: space, x: pos.x, y: pos.y });
-        while (p.trail.length > TRAIL_MAX) p.trail.shift();
-    }
-
-    if (wantFollow && (key.toLowerCase() === wantFollow || String(d.name).toLowerCase() === wantFollow)) {
-        selected = key; userPicked = true; wantFollow = null; fittedFor = null;
-    } else if (!selected || (!userPicked && !wantFollow && !isOnline(players.get(selected)?.data) && isOnline(d))) {
-        selected = key;
-    }
-}
-
-function fromFb(v) {
-    return {
-        name: v.name || 'player', map: v.map, x: Number(v.x), y: Number(v.y), tx: v.tx, ty: v.ty,
-        online: v.online, t: (v.t || 0) - serverOffset, area: v.area || '', act: v.act || '',
-        hp: v.hp, mhp: v.mhp, lvl: v.lvl, path: v.path || '',
-    };
+    for (const key of [...players.keys()]) if (!seen.has(key)) players.delete(key);
+    if (selected && !players.has(selected)) selected = players.keys().next().value || null;
+    renderList();
 }
 
 function isOnline(d) {
     if (!d || d.online === false) return false;
-    return (Date.now() - d.t) / 1000 < OFFLINE_S;
+    const age = (Date.now() + serverOffset - (d.t || 0)) / 1000;
+    return age < OFFLINE_AFTER_SECONDS;
 }
 
 function ago(ms) {
-    const s = Math.max(0, ms) / 1000;
+    const s = ms / 1000;
     if (s < 10) return s.toFixed(1) + 's ago';
     if (s < 90) return Math.round(s) + 's ago';
     if (s < 5400) return Math.round(s / 60) + 'm ago';
     return Math.round(s / 3600) + 'h ago';
 }
 
-function activity(raw) {
-    const a = String(raw || '').toLowerCase();
-    if (!a || a === 'stand' || a === 'idle') return '';
-    if (a === 'walk' || a === 'run') return 'walking';
-    const map = [[/fish/, 'fishing'], [/wood|chop|axe/, 'woodcutting'], [/min(e|ing)|pick/, 'mining'], [/cook/, 'cooking'],
-        [/craft/, 'crafting'], [/smith|anvil|forge/, 'smithing'], [/magic|cast|spell/, 'casting'], [/dig/, 'digging'],
-        [/fight|attack|punch|slash|stab|bow|shoot|arrow|kick|block/, 'fighting'], [/farm|harvest|plant/, 'farming'],
-        [/brew|potion/, 'brewing'], [/fletch/, 'fletching']];
-    for (const [re, label] of map) if (re.test(a)) return label;
-    return a.replace(/_/g, ' ');
-}
-
-const placeName = d => d.area || areaByMap.get(d.map) || (parentMap(d.map) && areaByMap.get(parentMap(d.map)) ? areaByMap.get(parentMap(d.map)) + ' (inside)' : d.map || '?');
-
-function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-
-function select(key) {
-    selected = key; userPicked = true; forceWorld = false; follow = true; followBtn.classList.add('on'); fittedFor = null;
-    const p = players.get(key);
-    if (p) history.replaceState(null, '', location.pathname + '?follow=' + encodeURIComponent(p.data.name) + (params.has('demo') ? '&demo' : ''));
-    renderList();
-}
-
 function renderList() {
-    for (const [k, p] of players) if (Date.now() - p.data.t > HIDE_MIN * 60000) players.delete(k);
-    if (selected && !players.has(selected)) selected = players.keys().next().value || null;
-
-    const online = [...players.values()].filter(p => isOnline(p.data)).length;
-    countEl.textContent = online ? `${online} online` : '';
-
-    if (!players.size) {
-        listEl.innerHTML = `<div class="empty">${errorText ? esc(errorText) : 'No one is sharing right now.'}</div>`;
-        return;
-    }
-    const rows = [...players.entries()].sort((a, b) => (isOnline(b[1].data) - isOnline(a[1].data)) || (b[1].data.t - a[1].data.t));
+    if (!players.size) { listEl.innerHTML = '<div id="empty">No one is sharing right now.</div>'; return; }
+    const now = Date.now() + serverOffset;
     listEl.innerHTML = '';
-    for (const [key, p] of rows) {
+    for (const [key, p] of players) {
         const d = p.data, on = isOnline(d);
-        const act = on ? activity(d.act) : '';
-        const stats = [d.lvl ? 'lvl ' + d.lvl : '', (d.hp != null && d.mhp) ? `hp ${d.hp}/${d.mhp}` : ''].filter(Boolean).join(' · ');
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'row' + (key === selected ? ' sel' : '');
-        b.innerHTML = `<span class="dot" style="background:${on ? 'var(--good)' : 'var(--bad)'}"></span>
-            <span class="who"><span class="name">${esc(d.name)}</span>${act ? `<span class="act">${esc(act)}</span>` : ''}
-            <span class="meta">${esc(placeName(d))} (${d.tx ?? Math.floor(d.x)}, ${d.ty ?? Math.floor(d.y)}) · ${on ? '' : 'offline · '}${ago(Date.now() - d.t)}</span>
-            ${stats ? `<span class="meta">${esc(stats)}</span>` : ''}</span>`;
-        b.onclick = () => select(key);
-        listEl.appendChild(b);
+        const row = document.createElement('div');
+        row.className = 'row' + (key === selected ? ' sel' : '');
+        row.innerHTML = `<span class="dot" style="background:${on ? 'var(--live)' : 'var(--off)'}"></span>
+            <div><div class="name">${escapeHtml(d.name || key)}</div>
+            <div class="meta">${escapeHtml(d.map || '?')} · (${d.tx ?? Math.floor(d.x)}, ${d.ty ?? Math.floor(d.y)}) · ${on ? 'updated ' : 'offline, last seen '}${ago(Math.max(0, now - (d.t || now)))}</div></div>`;
+        row.onclick = () => { selected = key; follow = true; followBtn.classList.add('on'); cam.fittedFor = null; renderList(); };
+        listEl.appendChild(row);
     }
 }
 setInterval(renderList, 250);
+
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 // ---------- Map images ----------
 function getMapImage(name) {
     if (!name) return null;
     let m = mapImages.get(name);
     if (!m) {
-        m = { img: new Image(), ok: false, failed: false, w: 0, h: 0 };
-        m.img.onload = () => { m.ok = true; m.w = m.img.naturalWidth / PX_PER_TILE; m.h = m.img.naturalHeight / PX_PER_TILE; };
-        m.img.onerror = () => { m.failed = true; };
-        m.img.src = MAP_BASE + encodeURIComponent(name) + '.png';
+        m = { img: new Image(), ok: false, w: 0, h: 0 };
+        m.img.onload = () => { m.ok = true; m.w = m.img.naturalWidth / IMAGE_PX_PER_TILE; m.h = m.img.naturalHeight / IMAGE_PX_PER_TILE; };
+        m.img.src = MAP_IMAGE_BASE + encodeURIComponent(name) + '.png';
         mapImages.set(name, m);
     }
     return m;
-}
-WORLD.maps.forEach(getMapImage);   // the whole overworld is only ~400 KB
-
-function gridMapsKnown() {
-    const s = new Set(WORLD.maps);
-    for (const p of players.values()) if (gridOffset(p.data.map)) s.add(p.data.map);
-    return [...s];
-}
-
-// ---------- Camera ----------
-function fitRect(x, y, w, h, pad = 0.92, leaveRoomForPanel = false) {
-    const box = $('info').getBoundingClientRect();
-    const L = (leaveRoomForPanel && W > 640) ? box.right + 14 : 0;   // keep the list panel from covering the left edge
-    cam.zoom = Math.max(1.5, Math.min(96, Math.min((W - L) / w, H / h) * pad));
-    cam.x = x + w / 2 - L / 2 / cam.zoom; cam.y = y + h / 2;
-}
-function fitWorld() {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const m of gridMapsKnown()) {
-        const o = gridOffset(m);
-        x0 = Math.min(x0, o.x); y0 = Math.min(y0, o.y); x1 = Math.max(x1, o.x + WORLD.mapW); y1 = Math.max(y1, o.y + WORLD.mapH);
-    }
-    if (isFinite(x0)) fitRect(x0, y0, x1 - x0, y1 - y0, 0.96, true);
-}
-function fitCurrentMap() {
-    const sel = selected && players.get(selected);
-    if (!sel) return fitWorld();
-    const map = sel.data.map, o = gridOffset(map), mi = getMapImage(map);
-    const w = (mi && mi.ok) ? mi.w : WORLD.mapW, h = (mi && mi.ok) ? mi.h : WORLD.mapH;
-    if (o) fitRect(o.x, o.y, w, h); else fitRect(0, 0, w, h);
-    cam.x = sel.disp.x + .5; cam.y = sel.disp.y + .5;
 }
 
 // ---------- Rendering ----------
@@ -221,13 +110,12 @@ function resize() {
     DPR = window.devicePixelRatio || 1;
     W = window.innerWidth; H = window.innerHeight;
     canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
-    fittedFor = null;
+    cam.fittedFor = null;
 }
 window.addEventListener('resize', resize);
 
 const ease = t => t < 0 ? 0 : t > 1 ? 1 : t * (2 - t);
 const toScreen = (x, y) => [(x - cam.x) * cam.zoom + W / 2, (y - cam.y) * cam.zoom + H / 2];
-const inView = (x, y, w, h) => { const [a, b] = toScreen(x, y); return a < W && b < H && a + w * cam.zoom > 0 && b + h * cam.zoom > 0; };
 
 function frame() {
     const now = performance.now();
@@ -238,64 +126,54 @@ function frame() {
     }
 
     const sel = selected && players.get(selected);
-    viewSpace = (sel && !forceWorld) ? sel.space : 'world';
+    const mapName = sel ? sel.data.map : null;
+    const mi = getMapImage(mapName);
 
-    // Fit once per space (and after resize); while following, the camera glides after the player.
-    const fitKey = viewSpace + (sel && !forceWorld ? '' : ':none');
-    if (fittedFor !== fitKey) {
-        const mi = sel && viewSpace !== 'world' ? getMapImage(sel.data.map) : null;
-        if (!sel || forceWorld) { if (!forceWorld) fitWorld(); fittedFor = fitKey; }
-        else if (viewSpace === 'world' || (mi && (mi.ok || mi.failed))) { fitCurrentMap(); fittedFor = fitKey; }
+    // Fit the zoom to the map once per map (or after resize)
+    if (mi && mi.ok && cam.fittedFor !== mapName) {
+        cam.zoom = Math.max(12, Math.min(96, Math.min(W / mi.w, H / mi.h) * 0.92));
+        cam.fittedFor = mapName;
+        if (!follow) { cam.x = mi.w / 2; cam.y = mi.h / 2; }
     }
-    if (follow && sel && sel.space === viewSpace) {
-        cam.x += (sel.disp.x + .5 - cam.x) * 0.15;
-        cam.y += (sel.disp.y + .5 - cam.y) * 0.15;
+    if (follow && sel) {
+        const tx = sel.disp.x + 0.5, ty = sel.disp.y + 0.5;
+        cam.x += (tx - cam.x) * 0.15; cam.y += (ty - cam.y) * 0.15;
     }
 
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    ctx.fillStyle = BG;
+    ctx.fillStyle = '#12141a';
     ctx.fillRect(0, 0, W, H);
-    ctx.imageSmoothingEnabled = cam.zoom < 8;   // crisp pixels up close, smooth when zoomed out
+    ctx.imageSmoothingEnabled = false;
 
-    let missing = false;
-    if (viewSpace === 'world') {
-        for (const m of gridMapsKnown()) {
-            const o = gridOffset(m), mi = getMapImage(m);
-            if (!inView(o.x, o.y, WORLD.mapW, WORLD.mapH)) continue;
-            if (mi.ok) { const [sx, sy] = toScreen(o.x, o.y); ctx.drawImage(mi.img, sx, sy, mi.w * cam.zoom, mi.h * cam.zoom); }
-        }
-        drawGrid(true);
-        if (showHeat) drawHeatWorld();
-        drawMapBorders();
-        drawAreaLabels();
-    } else {
-        const mi = getMapImage(sel.data.map);
-        if (mi.ok) { const [sx, sy] = toScreen(0, 0); ctx.drawImage(mi.img, sx, sy, mi.w * cam.zoom, mi.h * cam.zoom); }
-        missing = mi.failed;
-        drawGrid(mi.ok);
-        if (showHeat) drawHeatMap(sel.data.map, 0, 0);
+    if (mi && mi.ok) {
+        const [sx, sy] = toScreen(0, 0);
+        ctx.drawImage(mi.img, sx, sy, mi.w * cam.zoom, mi.h * cam.zoom);
+    }
+    drawGrid(mi && mi.ok ? mi : null);
+
+    for (const [key, p] of players) {
+        if (p.data.map !== mapName) continue;
+        drawTrail(p);
+    }
+    for (const [key, p] of players) {
+        if (p.data.map !== mapName) continue;
+        drawPlayer(p, key === selected, now);
     }
 
-    for (const p of players.values()) drawTrail(p);
-    for (const p of players.values()) if (p.space === viewSpace && isOnline(p.data)) drawRoute(p);
-    if (viewSpace === 'world') for (const p of players.values()) if (p.space !== 'world' && parentMap(p.data.map)) drawInside(p, now);
-    for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayer(p, false, now);
-    if (sel && sel.space === viewSpace) drawPlayer(sel, true, now);
-
-    if (errorText && players.size) banner(errorText);
-    else if (sel && viewSpace !== 'world' && missing) banner(`No map picture for “${sel.data.map}”, showing a grid instead.`);
-    else if (sel && viewSpace !== 'world') banner(`${sel.data.name} is in ${placeName(sel.data)}. Press “world” to see the overworld.`);
-    else if (DEMO) banner('Demo mode: made-up players walking around.');
-    else banner(null);
+    if (sel && mi && !mi.ok && mi.img.complete) {
+        banner(`No map image found for "${mapName}" — showing grid only.`);
+    } else if (DEMO) {
+        banner('Demo mode — fill in config.js to see real data.');
+    } else banner(null);
 
     requestAnimationFrame(frame);
 }
 
-function drawGrid(onImage) {
-    if (cam.zoom < 12) return;
+function drawGrid(mi) {
+    if (cam.zoom < 10) return;
     const x0 = Math.floor(cam.x - W / 2 / cam.zoom), x1 = Math.ceil(cam.x + W / 2 / cam.zoom);
     const y0 = Math.floor(cam.y - H / 2 / cam.zoom), y1 = Math.ceil(cam.y + H / 2 / cam.zoom);
-    ctx.strokeStyle = onImage ? 'rgba(0,0,0,.09)' : 'rgba(255,255,255,.05)';
+    ctx.strokeStyle = mi ? 'rgba(0,0,0,.12)' : 'rgba(255,255,255,.06)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let x = x0; x <= x1; x++) { const [sx] = toScreen(x, 0); ctx.moveTo(Math.round(sx) + .5, 0); ctx.lineTo(Math.round(sx) + .5, H); }
@@ -303,143 +181,49 @@ function drawGrid(onImage) {
     ctx.stroke();
 }
 
-function drawMapBorders() {
-    if (cam.zoom > 20) return;
-    ctx.strokeStyle = 'rgba(14,16,19,.35)'; ctx.lineWidth = 1;
-    for (const m of gridMapsKnown()) {
-        const o = gridOffset(m);
-        if (!inView(o.x, o.y, WORLD.mapW, WORLD.mapH)) continue;
-        const [sx, sy] = toScreen(o.x, o.y);
-        ctx.strokeRect(Math.round(sx) + .5, Math.round(sy) + .5, WORLD.mapW * cam.zoom, WORLD.mapH * cam.zoom);
-    }
-}
-
-function drawAreaLabels() {
-    if (cam.zoom > 12) return;
-    // one label per area, placed at the middle of the maps that share that name
-    const groups = new Map();
-    for (const [m, area] of areaByMap) {
-        const o = gridOffset(m); if (!o) continue;
-        const gr = groups.get(area) || { x: 0, y: 0, n: 0 }; gr.x += o.x + WORLD.mapW / 2; gr.y += o.y + WORLD.mapH / 2; gr.n++; groups.set(area, gr);
-    }
-    ctx.font = '600 12px "JetBrains Mono", ui-monospace, monospace';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const placed = [];
-    for (const [area, gr] of groups) {
-        const [x, y] = toScreen(gr.x / gr.n, gr.y / gr.n);
-        const tw = ctx.measureText(area).width;
-        if (tw + 16 > WORLD.mapW * cam.zoom * gr.n * 0.95) continue;   // too zoomed out for this label to fit its area
-        const r = { x0: x - tw / 2 - 8, x1: x + tw / 2 + 8, y0: y - 11, y1: y + 11 };
-        if (placed.some(q => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0)) continue;
-        placed.push(r);
-        ctx.fillStyle = 'rgba(14,16,19,.72)'; roundRect(x - tw / 2 - 8, y - 11, tw + 16, 22, 999); ctx.fill();
-        ctx.fillStyle = '#ECE9E4'; ctx.fillText(area, x, y + 1);
-    }
-    ctx.textAlign = 'left';
-}
-
-function heatCounts(mapKey) {
-    const byName = heatData && heatData[mapKey];
-    const counts = new Map();
-    if (!byName) return counts;
-    for (const tiles of Object.values(byName)) {
-        for (const t of String(tiles).split(' ')) if (t) counts.set(t, (counts.get(t) || 0) + 1);
-    }
-    return counts;
-}
-function drawHeatMap(map, ox, oy) {
-    const counts = heatCounts(map.replace(/[.#$\[\]\/]/g, '_'));
-    for (const [t, n] of counts) {
-        const [a, b] = t.split(',').map(Number);
-        const [sx, sy] = toScreen(ox + a, oy + b);
-        ctx.fillStyle = `rgba(255,90,40,${Math.min(0.75, 0.22 + 0.14 * (n - 1))})`;
-        ctx.fillRect(sx, sy, cam.zoom + .5, cam.zoom + .5);
-    }
-}
-function drawHeatWorld() {
-    if (!heatData) return;
-    for (const m of Object.keys(heatData)) {
-        const o = gridOffset(m);
-        if (o && inView(o.x, o.y, WORLD.mapW, WORLD.mapH)) drawHeatMap(m, o.x, o.y);
-    }
-}
-
 function drawTrail(p) {
     if (p.trail.length < 2) return;
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.lineWidth = Math.max(1.5, Math.min(6, cam.zoom * 0.08));
-    const n = p.trail.length;
-    for (let i = 1; i < n; i++) {
+    for (let i = 1; i < p.trail.length; i++) {
         const a = p.trail[i - 1], b = p.trail[i];
-        if (!a || !b || a.s !== viewSpace || b.s !== viewSpace) continue;
         const [ax, ay] = toScreen(a.x + .5, a.y + .5), [bx, by] = toScreen(b.x + .5, b.y + .5);
-        ctx.strokeStyle = `rgba(232,163,61,${0.08 + (i / n) * 0.55})`;
+        ctx.strokeStyle = `rgba(255,204,51,${(i / p.trail.length) * 0.55})`;
+        ctx.lineWidth = Math.max(2, cam.zoom * 0.08);
         ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
     }
-}
-
-function drawRoute(p) {
-    if (!p.path.length) return;
-    const [x0, y0] = toScreen(p.disp.x + .5, p.disp.y + .5);
-    ctx.save();
-    ctx.setLineDash([6, 6]); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(236,233,228,.75)';
-    ctx.beginPath(); ctx.moveTo(x0, y0);
-    for (const q of p.path) { const [x, y] = toScreen(q.x + .5, q.y + .5); ctx.lineTo(x, y); }
-    ctx.stroke(); ctx.setLineDash([]);
-    const end = p.path[p.path.length - 1];
-    const [ex, ey] = toScreen(end.x + .5, end.y + .5);
-    const r = Math.max(4, cam.zoom * 0.18);
-    ctx.strokeStyle = '#ECE9E4'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(ex - r, ey - r); ctx.lineTo(ex + r, ey + r); ctx.moveTo(ex + r, ey - r); ctx.lineTo(ex - r, ey + r); ctx.stroke();
-    ctx.restore();
-}
-
-function label(text, sub, x, y, isSel) {
-    ctx.font = '600 13px Inter, system-ui, sans-serif';
-    const tw = ctx.measureText(text).width;
-    ctx.font = '500 11px Inter, system-ui, sans-serif';
-    const sw = sub ? ctx.measureText(sub).width + 8 : 0;
-    const w = tw + sw + 14, lx = x - w / 2, ly = y - 21;
-    ctx.fillStyle = 'rgba(14,16,19,.86)';
-    roundRect(lx, ly, w, 21, 999); ctx.fill();
-    ctx.strokeStyle = isSel ? 'rgba(232,163,61,.6)' : '#2A2E35'; ctx.lineWidth = 1; ctx.stroke();
-    ctx.textBaseline = 'middle';
-    ctx.font = '600 13px Inter, system-ui, sans-serif'; ctx.fillStyle = '#ECE9E4'; ctx.fillText(text, lx + 7, ly + 11);
-    if (sub) { ctx.font = '500 11px Inter, system-ui, sans-serif'; ctx.fillStyle = '#8B8F98'; ctx.fillText(sub, lx + 7 + tw + 8, ly + 11); }
 }
 
 function drawPlayer(p, isSel, now) {
     const on = isOnline(p.data);
     const [x, y] = toScreen(p.disp.x + .5, p.disp.y + .5);
-    const r = Math.max(5, Math.min(18, cam.zoom * 0.26));
-    const color = on ? (isSel ? ACCENT : OTHER) : OFF;
-    if (on) {
+    const r = Math.max(6, cam.zoom * 0.28);
+    const color = on ? (isSel ? '#ffcc33' : '#4fc3f7') : '#9e9e9e';
+
+    if (on) { // pulse ring
         const t = (now % 1600) / 1600;
         ctx.strokeStyle = color; ctx.globalAlpha = 1 - t; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(x, y, r + t * r * 1.8, 0, Math.PI * 2); ctx.stroke();
         ctx.globalAlpha = 1;
     }
-    ctx.fillStyle = color; ctx.strokeStyle = BG; ctx.lineWidth = 2.5;
+    ctx.fillStyle = color; ctx.strokeStyle = '#111'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    if (cam.zoom >= 4 || isSel) label(p.data.name, on ? activity(p.data.act) : 'offline', x, y - r - 6, isSel);
-}
 
-function drawInside(p, now) {   // someone inside a building: hollow marker in the middle of the map outside
-    const o = gridOffset(parentMap(p.data.map));
-    const [x, y] = toScreen(o.x + WORLD.mapW / 2, o.y + WORLD.mapH / 2);
-    const r = Math.max(5, Math.min(14, cam.zoom * 0.22));
-    ctx.strokeStyle = isOnline(p.data) ? OTHER : OFF; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
-    if (cam.zoom >= 4) label(p.data.name, 'inside', x, y - r - 6, false);
+    const label = (p.data.name || '?') + (on ? '' : ' (offline)');
+    ctx.font = '600 13px system-ui, sans-serif';
+    const tw = ctx.measureText(label).width;
+    const lx = x - tw / 2 - 6, ly = y - r - 26;
+    ctx.fillStyle = 'rgba(10,12,18,.8)';
+    roundRect(lx, ly, tw + 12, 20, 6); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, lx + 6, ly + 10);
 }
 
 function roundRect(x, y, w, h, r) {
-    r = Math.min(r, h / 2, w / 2);
     ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
     ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
 
-let lastBanner;
+let lastBanner = undefined;
 function banner(text) {
     if (text === lastBanner) return;
     lastBanner = text;
@@ -447,137 +231,51 @@ function banner(text) {
 }
 
 // ---------- Controls ----------
-function setZoom(z, cx = W / 2, cy = H / 2) {   // zoom around a screen point
-    const nz = Math.max(1.5, Math.min(160, z));
-    const wx = cam.x + (cx - W / 2) / cam.zoom, wy = cam.y + (cy - H / 2) / cam.zoom;
-    cam.zoom = nz;
-    if (!follow) { cam.x = wx - (cx - W / 2) / nz; cam.y = wy - (cy - H / 2) / nz; }
-}
-function stopFollow() { if (follow) { follow = false; followBtn.classList.remove('on'); } }
-$('zoomIn').onclick = () => setZoom(cam.zoom * 1.3);
-$('zoomOut').onclick = () => setZoom(cam.zoom / 1.3);
-$('fitMap').onclick = () => { forceWorld = false; fittedFor = null; follow = true; followBtn.classList.add('on'); };
-$('fitWorld').onclick = () => {
-    const sel = selected && players.get(selected);
-    if (sel && sel.space !== 'world') forceWorld = true;   // leave the building view until someone is picked again
-    stopFollow(); fitWorld();
-};
+function setZoom(z) { cam.zoom = Math.max(6, Math.min(160, z)); }
+document.getElementById('zoomIn').onclick = () => setZoom(cam.zoom * 1.25);
+document.getElementById('zoomOut').onclick = () => setZoom(cam.zoom / 1.25);
 followBtn.onclick = () => { follow = !follow; followBtn.classList.toggle('on', follow); };
-heatBtn.onclick = () => { showHeat = !showHeat; heatBtn.classList.toggle('on', showHeat); if (showHeat) startHeat(); };
-$('copyLink').onclick = async () => {
-    try { await navigator.clipboard.writeText(location.href); $('copyLink').textContent = 'copied!'; }
-    catch (e) { $('copyLink').textContent = 'copy failed'; }
-    setTimeout(() => { $('copyLink').textContent = 'copy link'; }, 1500);
-};
-$('collapse').onclick = () => {
-    const box = $('info'); box.classList.toggle('collapsed');
-    $('collapse').textContent = box.classList.contains('collapsed') ? 'show list' : 'hide list';
-};
-if (window.matchMedia('(max-width:640px)').matches) $('collapse').click();
-canvas.addEventListener('wheel', e => { e.preventDefault(); setZoom(cam.zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12), e.clientX, e.clientY); }, { passive: false });
+canvas.addEventListener('wheel', e => { e.preventDefault(); setZoom(cam.zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12)); }, { passive: false });
 
-// drag to pan, two fingers to pinch-zoom
-const pointers = new Map();
-let drag = null, pinch = null;
-canvas.addEventListener('pointerdown', e => {
-    canvas.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.size === 1) { drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false }; canvas.classList.add('dragging'); }
-    if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: cam.zoom }; drag = null; }
-});
+let drag = null;
+canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y }; canvas.classList.add('dragging'); canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', e => {
-    if (!pointers.has(e.pointerId)) return;
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pinch && pointers.size === 2) {
-        const [a, b] = [...pointers.values()];
-        setZoom(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, (a.x + b.x) / 2, (a.y + b.y) / 2);
-        return;
-    }
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) > 4) { drag.moved = true; stopFollow(); drag.cx = cam.x; drag.cy = cam.y; drag.x = e.clientX; drag.y = e.clientY; return; }
-    if (drag.moved) { cam.x = drag.cx - dx / cam.zoom; cam.y = drag.cy - dy / cam.zoom; }
+    if (follow && Math.hypot(dx, dy) > 4) { follow = false; followBtn.classList.remove('on'); }
+    if (!follow) { cam.x = drag.cx - dx / cam.zoom; cam.y = drag.cy - dy / cam.zoom; }
 });
-const endPointer = e => {
-    pointers.delete(e.pointerId);
-    if (pointers.size < 2) pinch = null;
-    if (!pointers.size) { drag = null; canvas.classList.remove('dragging'); }
-};
-canvas.addEventListener('pointerup', endPointer);
-canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('pointerup', () => { drag = null; canvas.classList.remove('dragging'); });
 
 // ---------- Data sources ----------
-let fb = null, heatStarted = false;
 async function startFirebase() {
-    const V = '10.12.2';
-    const app = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`);
-    const d = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-database.js`);
-    const db = d.getDatabase(app.initializeApp(FB));
-    fb = { db, ...d };
-
-    d.onValue(d.ref(db, '.info/serverTimeOffset'), s => { serverOffset = s.val() || 0; });
-    d.onValue(d.ref(db, '.info/connected'), s => { errorText = s.val() ? null : (players.size ? 'Reconnecting…' : null); });
-
-    const recent = d.query(d.ref(db, 'players'), d.orderByChild('t'), d.startAt(Date.now() - HIDE_MIN * 60000));
-    const onErr = e => { errorText = "Can't read the map data: " + e.message; };
-    d.onChildAdded(recent, s => upsert(s.key, fromFb(s.val())), onErr);
-    d.onChildChanged(recent, s => upsert(s.key, fromFb(s.val())), onErr);
-    d.onChildRemoved(recent, s => players.delete(s.key), onErr);
-    if (showHeat) startHeat();
+    const { initializeApp } = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js');
+    const { getDatabase, ref, onValue } = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js');
+    const db = getDatabase(initializeApp(FIREBASE_CONFIG));
+    onValue(ref(db, '.info/serverTimeOffset'), s => { serverOffset = s.val() || 0; });
+    onValue(ref(db, 'players'), s => onPlayers(s.val()),
+        err => banner('Could not read the database: ' + err.message));
 }
 
-function startHeat() {
-    if (heatStarted) return;
-    if (DEMO) { heatStarted = true; return demoHeat(); }
-    if (!fb) return;   // startFirebase calls this again once ready
-    heatStarted = true;
-    let day = null, unsub = null;
-    const sub = () => {
-        const today = new Date(Date.now() + serverOffset).toISOString().slice(0, 10);
-        if (today === day) return;
-        day = today; if (unsub) unsub();
-        unsub = fb.onValue(fb.ref(fb.db, 'heat/' + today), s => { heatData = s.val() || {}; });
-    };
-    sub(); setInterval(sub, 60000);   // roll over at midnight (UTC)
-}
-
-// ---------- Demo ----------
 function startDemo() {
-    const areas = { m1000_1000: 'Starter Meadow', m1001_1000: 'Riverside', m1001_1001: 'Riverside', m1002_1000: 'Old Farm', m1002_1001: 'Old Farm' };
-    // walker crosses from one map into the next, so you can see the world view in action
-    const path = [[4, 8], [20, 8], [20, 5], [30, 5], [30, 11], [40, 11], [40, -6], [26, -6], [26, 8], [4, 8]];
+    // A walk around a real map, sent 5 times a second like the real userscript.
+    const path = [[4, 8], [11, 8], [11, 5], [17, 5], [17, 10], [8, 10], [4, 8]];
     let seg = 0, t = 0;
-    const local = (wx, wy) => {
-        const gx = Math.floor(wx / WORLD.mapW), gy = Math.floor(wy / WORLD.mapH);
-        const my = WORLD.yUp ? WORLD.origin[1] - gy : WORLD.origin[1] + gy;
-        return { map: `m${WORLD.origin[0] + gx}_${my}`, x: wx - gx * WORLD.mapW, y: wy - gy * WORLD.mapH };
-    };
-    upsert('demo', { name: 'demo_player', map: 'm1000_1000', x: 4, y: 8, tx: 4, ty: 8, online: true, t: Date.now(), area: areas.m1000_1000, act: 'walk', hp: 23, mhp: 30, lvl: 142 });
     setInterval(() => {
         let [ax, ay] = path[seg], [bx, by] = path[seg + 1];
-        t += 0.8 / Math.hypot(bx - ax, by - ay);
-        if (t >= 1) { t = 0; seg = (seg + 1) % (path.length - 1); [ax, ay] = path[seg]; [bx, by] = path[seg + 1]; }
-        const L = local(ax + (bx - ax) * t, ay + (by - ay) * t);
-        const ahead = path.slice(seg + 1, seg + 3).map(([px, py]) => { const q = local(px, py); return q.map === L.map ? `${q.x},${q.y}` : ''; }).filter(Boolean).join(' ');
-        upsert('demo', { name: 'demo_player', map: L.map, x: Math.round(L.x * 100) / 100, y: Math.round(L.y * 100) / 100,
-            tx: Math.round(L.x), ty: Math.round(L.y), online: true, t: Date.now(), area: areas[L.map] || '', act: 'walk',
-            hp: 23, mhp: 30, lvl: 142, path: ahead });
+        t += 0.8 / Math.hypot(bx - ax, by - ay);  // ~4 tiles per second
+        if (t >= 1) {
+            t = 0; seg = (seg + 1) % (path.length - 1);
+            [ax, ay] = path[seg]; [bx, by] = path[seg + 1];
+        }
+        const x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+        onPlayers({
+            demo: { name: 'You (demo)', map: 'm1000_1000', x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100,
+                    tx: Math.round(x), ty: Math.round(y), online: true, t: Date.now() },
+        });
     }, 200);
-    upsert('demo2', { name: 'afk_fisher', map: 'm1001_1000', x: 3, y: 10, tx: 3, ty: 10, online: true, t: Date.now(), area: 'Riverside', act: 'fishing', hp: 41, mhp: 41, lvl: 388 });
-    upsert('demo3', { name: 'shopkeeper_fan', map: 'm1002_1000_inside1', x: 5, y: 5, tx: 5, ty: 5, online: true, t: Date.now(), act: 'stand', lvl: 77 });
-    setInterval(() => { for (const k of ['demo2', 'demo3']) { const p = players.get(k); if (p) p.data.t = Date.now(); } }, 1000);
-}
-function demoHeat() {
-    heatData = {};
-    const add = (m, n, tiles) => { (heatData[m] = heatData[m] || {})[n] = tiles.join(' '); };
-    const line = (x0, y0, x1, y1) => { const o = []; for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) o.push(`${x},${y}`); return o; };
-    add('m1000_1000', 'a', [...line(2, 8, 23, 8), ...line(10, 3, 10, 12)]);
-    add('m1000_1000', 'b', line(4, 8, 16, 8));
-    add('m1001_1000', 'a', [...line(0, 8, 8, 8), ...line(3, 9, 3, 11)]);
 }
 
 resize();
-fitWorld();
 requestAnimationFrame(frame);
-if (DEMO) startDemo();
-else startFirebase().catch(e => { errorText = 'Failed to start: ' + e.message; });
+if (DEMO) startDemo(); else startFirebase().catch(e => banner('Failed to start: ' + e.message));
