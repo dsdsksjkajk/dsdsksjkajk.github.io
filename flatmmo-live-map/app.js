@@ -123,6 +123,34 @@ function parentMap(map) { const m = PARENT_RE.exec(map || ''); return m && gridO
 const players = new Map();   // key -> { data, space, from, to, disp, start, dur, trail, lastArrival, path }
 const mapImages = new Map(); // map -> { img, ok, failed, w, h }
 const areaByMap = new Map(); // map -> area name, learned from players
+// Sprites (shared by everyone running the userscript): character looks, map objects, NPCs and nearby players
+const IMG_BASE = MAP_BASE.replace(/maps\/?$/, '');          // https://flatmmo.com/images/
+const lookByName = new Map();    // player key -> "pose:part,part,…"
+const objectsByMap = new Map();  // map -> [{ f, x, y, layers }]
+const liveByMap = new Map();     // map -> { t, npcs: [...], others: [...] }
+const ents = new Map();          // "map|id" -> { from, to, disp, start, seen } for smooth NPC / nearby-player movement
+const imgCache = new Map();
+function img(url) {
+    let i = imgCache.get(url);
+    if (!i) { i = new Image(); i.onerror = () => { i.bad = true; }; i.src = url; imgCache.set(url, i); }
+    return i.complete && !i.bad && i.naturalWidth ? i : null;
+}
+function parseObjects(str) {
+    return String(str || '').split(';').filter(Boolean).map(r => { const [f, x, y, layers] = r.split('|'); return { f, x: +x, y: +y, layers: layers || 'l' }; });
+}
+function parseLive(map, v) {
+    const now = performance.now();
+    const npcList = String(v.npcs || '').split(';').filter(Boolean).map(r => { const [id, name, x, y, w, h, left] = r.split('|'); return { id: 'n' + id, name, x: +x, y: +y, w: +w || 1, h: +h || 1, left: left === '1' }; });
+    const others = String(v.others || '').split(';').filter(Boolean).map(r => { const [name, x, y, left, ...rest] = r.split('|'); return { id: 'p' + name, name, x: +x, y: +y, left: left === '1', look: rest.join('|') }; });
+    for (const e of [...npcList, ...others]) {
+        const k = map + '|' + e.id, pos = toSpace(map, e.x, e.y);
+        let st = ents.get(k);
+        if (!st || Math.hypot(st.to.x - pos.x, st.to.y - pos.y) > 3) st = { from: { ...pos }, to: { ...pos }, disp: { ...pos }, start: now };
+        else { st.from = { ...st.disp }; st.to = { ...pos }; st.start = now; }
+        st.seen = now; ents.set(k, st); e.k = k;
+    }
+    liveByMap.set(map, { t: (v.t || 0) - serverOffset, npcs: npcList, others });
+}
 let heatData = null;         // { mapKey: { name: "x,y x,y" } } for today
 let showHeat = false;
 let selected = null, userPicked = false, follow = true, viewRegion = null;   // viewRegion: looking at a region instead of following someone
@@ -191,7 +219,7 @@ function fromFb(v) {
     return {
         name: v.name || 'player', map: v.map, x: Number(v.x), y: Number(v.y), tx: v.tx, ty: v.ty,
         online: v.online, t: (v.t || 0) - serverOffset, area: v.area || '', act: v.act || '',
-        hp: v.hp, mhp: v.mhp, lvl: v.lvl, path: v.path || '',
+        hp: v.hp, mhp: v.mhp, lvl: v.lvl, path: v.path || '', fl: !!v.fl,
     };
 }
 
@@ -222,6 +250,7 @@ function activity(raw) {
 
 const placeName = d => PLACE_NAMES[d.map] || d.area || (PLACES.find(q => q.map === d.map) || {}).name || areaByMap.get(d.map) || (parentMap(d.map) && areaByMap.get(parentMap(d.map)) ? areaByMap.get(parentMap(d.map)) + ' (inside)' : d.map || '?');
 
+const keyFor = n => String(n).replace(/[.#$\[\]\/]/g, '_').slice(0, 60);
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 function select(key) {
@@ -384,11 +413,19 @@ function frame() {
         if (showHeat) drawHeatMap(viewSpace, 0, 0);
     }
 
+    const scene = isArea(viewSpace) ? placedMaps(viewSpace) : [{ map: viewSpace, o: { x: 0, y: 0 } }];
+    const sprites = cam.zoom >= 6;   // characters, NPCs and objects only when zoomed in enough to see them
+    if (sprites) drawObjects(scene, 'shadow'), drawObjects(scene, 'lower');
     for (const p of players.values()) drawTrail(p);
     for (const p of players.values()) if (p.space === viewSpace && isOnline(p.data)) drawRoute(p);
     if (isRegion(viewSpace)) for (const p of players.values()) if (!isRegion(p.space) && parentMap(p.data.map) && regionNear(parentMap(p.data.map)) === viewSpace) drawInside(p, now);
-    for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayer(p, false, now);
-    if (sel && sel.space === viewSpace) drawPlayer(sel, true, now);
+    if (sprites) drawLive(scene, now);
+    for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayer(p, false, now, sprites);
+    if (sel && sel.space === viewSpace) drawPlayer(sel, true, now, sprites);
+    if (sprites) drawObjects(scene, 'upper');
+    for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayerLabel(p, false, sprites);
+    if (sel && sel.space === viewSpace) drawPlayerLabel(sel, true, sprites);
+    if (sprites) drawLiveLabels(scene);
 
     if (errorText && players.size) banner(errorText);
     else if (!isArea(viewSpace) && missing) banner(`No map picture for “${viewSpace}”, showing a grid instead.`);
@@ -535,11 +572,28 @@ function label(text, sub, x, y, isSel) {
     if (sub) { ctx.font = '500 11px Inter, system-ui, sans-serif'; ctx.fillStyle = '#8B8F98'; ctx.fillText(sub, lx + 7 + tw + 8, ly + 11); }
 }
 
-function drawPlayer(p, isSel, now) {
+function drawPlayer(p, isSel, now, sprites) {
     const on = isOnline(p.data);
+    const look = lookByName.get(keyFor(p.data.name));
+    const color = on ? (isSel ? ACCENT : OTHER) : OFF;
+    if (sprites && look) {
+        // a ring under the feet marks who's who, then the character itself
+        const [fx, fy] = toScreen(p.disp.x + .5, p.disp.y + .92);
+        const rx = cam.zoom * 0.42, ry = cam.zoom * 0.16;
+        if (on) {
+            const t = (now % 1600) / 1600;
+            ctx.strokeStyle = color; ctx.globalAlpha = (1 - t) * 0.9; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.ellipse(fx, fy, rx * (1 + t * .8), ry * (1 + t * .8), 0, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.globalAlpha = .9; ctx.strokeStyle = color; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.ellipse(fx, fy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.globalAlpha = on ? 1 : 0.45;
+        drawLook(look, p.disp.x, p.disp.y, !!p.data.fl);
+        ctx.globalAlpha = 1;
+        return;
+    }
     const [x, y] = toScreen(p.disp.x + .5, p.disp.y + .5);
     const r = Math.max(5, Math.min(18, cam.zoom * 0.26));
-    const color = on ? (isSel ? ACCENT : OTHER) : OFF;
     if (on) {
         const t = (now % 1600) / 1600;
         ctx.strokeStyle = color; ctx.globalAlpha = 1 - t; ctx.lineWidth = 2;
@@ -548,7 +602,97 @@ function drawPlayer(p, isSel, now) {
     }
     ctx.fillStyle = color; ctx.strokeStyle = BG; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    if (cam.zoom >= 4 || isSel) label(p.data.name, on ? activity(p.data.act) : 'offline', x, y - r - 6, isSel);
+}
+function drawPlayerLabel(p, isSel, sprites) {
+    const on = isOnline(p.data);
+    if (!(cam.zoom >= 4 || isSel)) return;
+    const hasSprite = sprites && lookByName.get(keyFor(p.data.name));
+    const [x, y] = toScreen(p.disp.x + .5, p.disp.y + .5);
+    const top = hasSprite ? toScreen(0, p.disp.y - 1.05)[1] : y - Math.max(5, Math.min(18, cam.zoom * 0.26)) - 6;
+    label(p.data.name, on ? activity(p.data.act) : 'offline', x, top, isSel);
+}
+
+// a mirrored copy of an image in the same rectangle, like the game does for things facing left
+function blit(im, x, y, w, h, flip) {
+    if (!flip) { ctx.drawImage(im, x, y, w, h); return; }
+    ctx.save(); ctx.translate(x + w, y); ctx.scale(-1, 1); ctx.drawImage(im, 0, 0, w, h); ctx.restore();
+}
+// character: up to 9 layers from images/animations/<pose>/<part>1.png, drawn from half a tile left and one tile up
+function drawLook(look, tx, ty, flip) {
+    const i = look.indexOf(':'); if (i < 0) return;
+    const pose = look.slice(0, i), z = cam.zoom / PX_PER_TILE;
+    const [sx, sy] = toScreen(tx - 0.5, ty - 1);
+    for (const part of look.slice(i + 1).split(',')) {
+        if (!part) continue;
+        const im = img(`${IMG_BASE}animations/${pose}/${part}1.png`);
+        if (im) blit(im, sx, sy, im.naturalWidth * z, im.naturalHeight * z, flip);
+    }
+}
+const fresh = live => live && Date.now() - live.t < 15000;
+function drawObjects(scene, layer) {
+    const z = cam.zoom / PX_PER_TILE, want = layer[0];
+    for (const { map, o } of scene) {
+        const objs = objectsByMap.get(map); if (!objs) continue;
+        if (!inView(o.x - 4, o.y - 4, WORLD.mapW + 8, WORLD.mapH + 8)) continue;
+        for (const ob of objs) {
+            if (!ob.layers.includes(want)) continue;
+            const im = img(`${IMG_BASE}objects/${ob.f}1_${layer}.png`); if (!im) continue;
+            const [sx, sy] = toScreen(o.x + ob.x, o.y + ob.y);
+            ctx.drawImage(im, sx, sy, im.naturalWidth * z, im.naturalHeight * z);
+        }
+    }
+}
+function sharingNames() {
+    const s = new Set();
+    for (const p of players.values()) if (isOnline(p.data)) s.add(String(p.data.name).toLowerCase());
+    return s;
+}
+function liveEnts(scene) {
+    const out = [], sharing = sharingNames(), now = performance.now();
+    for (const { map } of scene) {
+        const live = liveByMap.get(map); if (!fresh(live)) continue;
+        for (const n of live.npcs) out.push({ kind: 'npc', e: n });
+        for (const q of live.others) if (!sharing.has(String(q.name).toLowerCase())) out.push({ kind: 'player', e: q });
+    }
+    for (const it of out) {
+        const st = ents.get(it.e.k); if (!st) continue;
+        const k = ease((now - st.start) / 1000);
+        st.disp.x = st.from.x + (st.to.x - st.from.x) * k; st.disp.y = st.from.y + (st.to.y - st.from.y) * k;
+        it.st = st;
+    }
+    return out.filter(it => it.st).sort((a, b) => a.st.disp.y - b.st.disp.y);
+}
+function drawLive(scene) {
+    const z = cam.zoom / PX_PER_TILE;
+    for (const { kind, e, st } of liveEnts(scene)) {
+        if (kind === 'npc') {
+            const im = img(`${IMG_BASE}npcs/${e.name}_stand1.png`);
+            if (!im) continue;
+            const [sx, sy] = toScreen(st.disp.x, st.disp.y - (e.h - 1));
+            ctx.globalAlpha = 0.18; ctx.fillStyle = '#000';
+            const [cx, cy] = toScreen(st.disp.x + e.w / 2, st.disp.y + 0.9);
+            ctx.beginPath(); ctx.ellipse(cx, cy, cam.zoom * 0.38 * e.w, cam.zoom * 0.2, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.globalAlpha = 1;
+            blit(im, sx, sy, im.naturalWidth * z, im.naturalHeight * z, e.left);
+        } else if (e.look) {
+            drawLook(e.look, st.disp.x, st.disp.y, e.left);
+        } else {
+            const [x, y] = toScreen(st.disp.x + .5, st.disp.y + .5);
+            ctx.fillStyle = OFF; ctx.beginPath(); ctx.arc(x, y, Math.max(4, cam.zoom * .18), 0, Math.PI * 2); ctx.fill();
+        }
+    }
+}
+// names of nearby players (not NPCs, the game doesn't show those either unless you hover)
+function drawLiveLabels(scene) {
+    if (cam.zoom < 10) return;
+    ctx.font = '600 11px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const { kind, e, st } of liveEnts(scene)) {
+        if (kind !== 'player') continue;
+        const [x, y] = toScreen(st.disp.x + .5, st.disp.y - 1.0);
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(14,16,19,.85)'; ctx.strokeText(e.name, x, y);
+        ctx.fillStyle = '#C9CDD6'; ctx.fillText(e.name, x, y);
+    }
+    ctx.textAlign = 'left';
 }
 
 function whereInside(map) {
@@ -673,6 +817,10 @@ async function startFirebase() {
     d.onChildAdded(recent, s => upsert(s.key, fromFb(s.val())), onErr);
     d.onChildChanged(recent, s => upsert(s.key, fromFb(s.val())), onErr);
     d.onChildRemoved(recent, s => players.delete(s.key), onErr);
+    // sprites
+    d.onValue(d.ref(db, 'looks'), s => { lookByName.clear(); for (const [k, v] of Object.entries(s.val() || {})) lookByName.set(k, String(v)); });
+    d.onValue(d.ref(db, 'world/objects'), s => { objectsByMap.clear(); for (const [k, v] of Object.entries(s.val() || {})) objectsByMap.set(k, parseObjects(v)); });
+    d.onValue(d.ref(db, 'world/live'), s => { for (const [k, v] of Object.entries(s.val() || {})) parseLive(k, v || {}); });
     if (showHeat) startHeat();
 }
 

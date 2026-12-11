@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      3.0.0
+// @version      4.0.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -23,6 +23,8 @@
     const SEND_EVERY_MS = 200;     // fastest send rate while moving (5 per second)
     const HEARTBEAT_MS = 20000;    // while standing still, one update every 20 s so the map knows you're online
     const HEAT_EVERY_MS = 30000;   // save "where I've been today" at most every 30 s
+    const SCENE_EVERY_MS = 1000;   // NPCs and other players on your map: at most once a second
+    const OBJECTS_EVERY_MS = 10000; // trees, rocks, ladders… on your map: at most every 10 s, only when they change
     const RT_KEY = 'dsLiveMap_fb_rt', PAUSE_KEY = 'dsLiveMap_paused', HEAT_KEY = 'dsLiveMap_heat';
 
     const DB = DB_URL.replace(/\/+$/, '');
@@ -112,6 +114,7 @@
                 area: String(area).slice(0, 40),
                 act: String(act).slice(0, 24),
                 path: path.slice(0, 600),
+                fl: !!me.face_left,
             };
             if (isFinite(+me.hp)) s.hp = +me.hp;
             if (isFinite(+me.max_hp)) s.mhp = +me.max_hp;
@@ -152,6 +155,76 @@
         } catch (e) { /* try again later */ } finally { heatInFlight = false; }
     }
 
+    /* ---------------- sprites: your look, map objects, NPCs and other players ----------------
+       Character parts are drawn in this order; each comes from images/animations/<pose>/<part>1.png. */
+    const PARTS = ['body', 'necklace', 'head', 'hair', 'hat', 'legs', 'boots', 'gloves', 'weapon'];
+    const r2 = v => Math.round(v * 100) / 100;
+    function lookOf(username) {
+        try {
+            const a = active_animations[username];
+            if (!a) return '';
+            let folder = '';
+            const files = PARTS.map(p => {
+                const src = a[p] && a[p].images && a[p].images[0] && a[p].images[0].src || '';
+                const m = /animations\/([^/]+)\/(.+?)1\.png/.exec(src);
+                if (!m) return '';
+                folder = folder || m[1];
+                return m[2];
+            });
+            return files.some(Boolean) ? (folder + ':' + files.join(',')).slice(0, 700) : '';
+        } catch (e) { return ''; }
+    }
+    function sceneOf(me) {
+        const ts = (typeof TILE_SIZE === 'number' && TILE_SIZE > 0) ? TILE_SIZE : 64;
+        let npcList = '', others = '';
+        try {
+            npcList = Object.values(npcs).filter(n => n && !n.is_hidden).slice(0, 80).map(n => [
+                String(n.uuid).slice(0, 8), n.name, r2(n.client_x / ts), r2(n.client_y / ts), n.width || 1, n.height || 1, n.is_facing_left ? 1 : 0,
+            ].join('|')).join(';').slice(0, 12000);
+        } catch (e) { /* no npcs */ }
+        try {
+            others = Object.keys(players).filter(u => u !== me && players[u] && typeof players[u].client_x === 'number').slice(0, 50).map(u => [
+                String(u).slice(0, 30), r2(players[u].client_x / ts), r2(players[u].client_y / ts), players[u].face_left ? 1 : 0, lookOf(u),
+            ].join('|')).join(';').slice(0, 20000);
+        } catch (e) { /* no players */ }
+        return { npcs: npcList, others };
+    }
+    function objectsOf() {
+        try {
+            return map_objects.slice(0, 600).map(o => [
+                o.filename, o.x, o.y,
+                (o.contains_shadow_layer_images ? 's' : '') + (o.contains_lower_layer_images ? 'l' : '') + (o.contains_upper_layer_images ? 'u' : ''),
+            ].join('|')).join(';').slice(0, 30000);
+        } catch (e) { return ''; }
+    }
+    let sceneAt = 0, sceneLast = '', sceneInFlight = false, lookLast = '', objectsSent = {}, objectsAt = 0;
+    async function shareScene(s) {
+        if (sceneInFlight) return;
+        sceneInFlight = true;
+        try {
+            const token = await A.getToken();
+            const mapKey = encodeURIComponent(keyFor(s.map));
+            const look = lookOf(Globals.local_username);
+            if (look && look !== lookLast) {
+                const r = await fetch(`${DB}/looks/${encodeURIComponent(keyFor(s.name))}.json?auth=${token}`, { method: 'PUT', body: JSON.stringify(look) });
+                if (r.ok) lookLast = look;
+            }
+            const sc = sceneOf(Globals.local_username), key = sc.npcs + '#' + sc.others;
+            if (Date.now() - sceneAt > SCENE_EVERY_MS && (key !== sceneLast || Date.now() - sceneAt > 10000)) {
+                sceneAt = Date.now();
+                const r = await fetch(`${DB}/world/live/${mapKey}.json?auth=${token}`,
+                    { method: 'PUT', body: JSON.stringify({ t: { '.sv': 'timestamp' }, npcs: sc.npcs, others: sc.others }) });
+                if (r.ok) sceneLast = key;
+            }
+            const objs = objectsOf();
+            if (objs && objectsSent[s.map] !== objs && Date.now() - objectsAt > OBJECTS_EVERY_MS) {
+                objectsAt = Date.now();
+                const r = await fetch(`${DB}/world/objects/${mapKey}.json?auth=${token}`, { method: 'PUT', body: JSON.stringify(objs) });
+                if (r.ok) objectsSent[s.map] = objs;
+            }
+        } catch (e) { /* try again next tick */ } finally { sceneInFlight = false; }
+    }
+
     /* ---------------- send loop ---------------- */
     let paused = false, inFlight = false, lastSent = null, lastSentAt = 0, backoffUntil = 0;
     try { paused = localStorage.getItem(PAUSE_KEY) === '1'; } catch (e) { /* ignore */ }
@@ -169,13 +242,14 @@
     }
 
     const changed = (a, b) => !b || a.x !== b.x || a.y !== b.y || a.map !== b.map || a.path !== b.path
-        || a.act !== b.act || a.area !== b.area || a.hp !== b.hp || a.lvl !== b.lvl;
+        || a.act !== b.act || a.area !== b.area || a.hp !== b.hp || a.lvl !== b.lvl || a.fl !== b.fl;
 
     async function tick() {
         if (paused || inFlight || Date.now() < backoffUntil) return;
         const s = readState();
         if (!s) return setStatus('wait', 'Waiting for the game to load…');
         noteHeat(s);
+        if (lastSent) shareScene(s);   // after we own our name, so the look can be saved
         if (!changed(s, lastSent) && Date.now() - lastSentAt < HEARTBEAT_MS) { saveHeat(s.name); return; }
 
         inFlight = true;
