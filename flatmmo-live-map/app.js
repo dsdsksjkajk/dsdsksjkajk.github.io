@@ -17,21 +17,46 @@ const listEl = $('list'), bannerEl = $('banner'), followBtn = $('follow'), heatB
 
 // ---------- World / map spaces ----------
 // Overworld maps (mXXXX_YYYY) share one big "world" coordinate space; anything else (houses, dungeons) is its own space.
-const GRID_RE = /^m(\d{4})_(\d{4})$/;
-const PARENT_RE = /^(m\d{4}_\d{4})_/;
-function gridOffset(map) {
+const GRID_RE = /^m(\d+)_(\d+)$/;          // the game drops leading zeros, e.g. m1011_972 (desert)
+const PARENT_RE = /^(m\d+_\d+)_(.+)$/;     // indoor / layered maps: m1000_1000_hell2, m1008_1003_thieves_hideout
+const SHIFTS = C.shifts || [];
+// grid position of a map, after moving blocks that are numbered far away but really join on (config "shifts")
+function gridXY(map) {
     const m = GRID_RE.exec(map || '');
     if (!m) return null;
-    const row = WORLD.yUp ? WORLD.origin[1] - +m[2] : +m[2] - WORLD.origin[1];   // higher y number = further north
-    return { x: (+m[1] - WORLD.origin[0]) * WORLD.mapW, y: row * WORLD.mapH };
+    let gx = +m[1], gy = +m[2];
+    for (const s of SHIFTS) {
+        if (gx >= s.x[0] && gx <= s.x[1] && gy >= s.y[0] && gy <= s.y[1]) { gx += s.dx || 0; gy += s.dy || 0; break; }
+    }
+    return [gx, gy];
+}
+function gridOffset(map) {
+    const p = gridXY(map);
+    if (!p) return null;
+    const row = WORLD.yUp ? WORLD.origin[1] - p[1] : p[1] - WORLD.origin[1];   // higher y number = further north
+    return { x: (p[0] - WORLD.origin[0]) * WORLD.mapW, y: row * WORLD.mapH };
 }
 // Grid maps form separate regions (mainland, Frostvale, …) with big empty gaps between them.
 // Maps whose grid positions are within 3 of each other belong to the same region; each region is its own view.
 const REGION_NAMES = C.regionNames || {};
+const JOIN = WORLD.joinWithin || 12;   // maps this close (in grid steps) share a view, sea gaps included
+const PLACES = C.places || [];        // single maps listed in the dropdown: hell levels, hideouts…
 const gridMaps = new Set();
 const regionOf = new Map();   // map -> region id ("R:…")
 let regions = [];             // [{ id, maps, x0, y0, x1, y1, fixedName }]
 const isRegion = s => typeof s === 'string' && s.startsWith('R:');
+// Underground layers: hell levels, hideouts, sewers… drawn at the spot of the map above them ("U:1" = layer 1).
+const UNDER = C.underground || {};
+const knownUnder = new Set(Object.keys(UNDER));
+function layerOf(map) {
+    if (UNDER[map] != null) return UNDER[map];
+    const m = PARENT_RE.exec(map || ''); if (!m) return null;
+    const h = /^hell(\d*)$/.exec(m[2]); if (h) return +(h[1] || 1);
+    if (/hideout|sewer|cave|dungeon|mine|basement|crypt|cellar|tunnel/.test(m[2])) return 1;
+    return null;
+}
+const isLayer = s => typeof s === 'string' && s.startsWith('U:');
+const isArea = s => isRegion(s) || isLayer(s);   // a view made of several maps
 function addGridMaps(list) {
     let added = false;
     for (const m of list) if (GRID_RE.test(m) && !gridMaps.has(m)) { gridMaps.add(m); getMapImage(m); added = true; }
@@ -39,12 +64,12 @@ function addGridMaps(list) {
 }
 function rebuildRegions() {
     const list = [...gridMaps].sort();
-    const xy = m => { const r = GRID_RE.exec(m); return [+r[1], +r[2]]; };
+    const xy = gridXY;
     const parent = new Map(list.map(m => [m, m]));
     const find = m => { while (parent.get(m) !== m) m = parent.get(m); return m; };
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
         const [ax, ay] = xy(list[i]), [bx, by] = xy(list[j]);
-        if (Math.max(Math.abs(ax - bx), Math.abs(ay - by)) <= 3) parent.set(find(list[j]), find(list[i]));
+        if (Math.max(Math.abs(ax - bx), Math.abs(ay - by)) <= JOIN) parent.set(find(list[j]), find(list[i]));
     }
     const groups = new Map();
     for (const m of list) { const r = find(m); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(m); }
@@ -59,6 +84,15 @@ function rebuildRegions() {
     for (const p of players.values()) if (gridOffset(p.data.map)) p.space = regionOf.get(p.data.map);   // ids can change when regions merge
 }
 const regionById = id => regions.find(r => r.id === id);
+// region of a map, or of the nearest known map (for building entrances that have no picture of their own)
+function regionNear(map) {
+    if (!map) return null;
+    if (regionOf.has(map)) return regionOf.get(map);
+    const p = gridXY(map); if (!p) return null;
+    let best = null, bd = Infinity;
+    for (const m of gridMaps) { const q = gridXY(m), d = Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1])); if (d < bd) { bd = d; best = m; } }
+    return bd <= JOIN ? regionOf.get(best) : null;
+}
 function regionName(r) {
     if (!r) return '?';
     if (r.fixedName) return r.fixedName;
@@ -69,11 +103,13 @@ function regionName(r) {
 }
 const mainRegion = () => regionOf.get('m1000_1000') || (regions[0] && regions[0].id) || 'R:none';
 function spaceOf(map) {
+    const L = layerOf(map);
+    if (L) { knownUnder.add(map); getMapImage(map); return 'U:' + L; }
     if (!gridOffset(map)) return map || '?';
     addGridMaps([map]);   // a map nobody has seen before: it appears on the map automatically
     return regionOf.get(map);
 }
-function toSpace(map, x, y) { const o = gridOffset(map); return o ? { x: o.x + x, y: o.y + y } : { x, y }; }
+function toSpace(map, x, y) { const o = gridOffset(map) || (layerOf(map) && gridOffset(parentMap(map))); return o ? { x: o.x + x, y: o.y + y } : { x, y }; }
 function parentMap(map) { const m = PARENT_RE.exec(map || ''); return m && gridOffset(m[1]) ? m[1] : null; }
 
 // ---------- State ----------
@@ -177,7 +213,7 @@ function activity(raw) {
     return a.replace(/_/g, ' ');
 }
 
-const placeName = d => d.area || areaByMap.get(d.map) || (parentMap(d.map) && areaByMap.get(parentMap(d.map)) ? areaByMap.get(parentMap(d.map)) + ' (inside)' : d.map || '?');
+const placeName = d => d.area || (PLACES.find(q => q.map === d.map) || {}).name || areaByMap.get(d.map) || (parentMap(d.map) && areaByMap.get(parentMap(d.map)) ? areaByMap.get(parentMap(d.map)) + ' (inside)' : d.map || '?');
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
@@ -234,24 +270,40 @@ function getMapImage(name) {
 addGridMaps(WORLD.maps);   // all known maps together are only ~1 MB
 
 const mapsIn = space => (regionById(space) || { maps: [] }).maps;
+// the maps that make up a multi-map view, with where each one goes
+function placedMaps(space) {
+    if (isRegion(space)) return mapsIn(space).map(m => ({ map: m, o: gridOffset(m) }));
+    if (isLayer(space)) return [...knownUnder].filter(m => 'U:' + layerOf(m) === space && parentMap(m)).map(m => ({ map: m, o: gridOffset(parentMap(m)) }));
+    return [];
+}
+function areaBounds(space) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const { map, o } of placedMaps(space)) {
+        const mi = getMapImage(map), w = mi.ok ? mi.w : WORLD.mapW, h = mi.ok ? mi.h : WORLD.mapH;
+        x0 = Math.min(x0, o.x); y0 = Math.min(y0, o.y); x1 = Math.max(x1, o.x + w); y1 = Math.max(y1, o.y + h);
+    }
+    return isFinite(x0) ? { x0, y0, x1, y1 } : null;
+}
+const layersKnown = () => [...new Set([...knownUnder].map(layerOf).filter(Boolean))].sort((a, b) => a - b);
+knownUnder.forEach(getMapImage);
 
 // ---------- Camera ----------
 function fitRect(x, y, w, h, pad = 0.92, leaveRoomForPanel = false) {
     const box = $('info').getBoundingClientRect();
     const L = (leaveRoomForPanel && W > 640) ? box.right + 14 : 0;   // keep the list panel from covering the left edge
-    cam.zoom = Math.max(1.5, Math.min(96, Math.min((W - L) / w, H / h) * pad));
+    cam.zoom = Math.max(0.4, Math.min(96, Math.min((W - L) / w, (H - 70) / h) * pad));
     cam.x = x + w / 2 - L / 2 / cam.zoom; cam.y = y + h / 2;
 }
 function fitRegion(id) {
-    const r = regionById(id);
+    const r = areaBounds(id);
     if (r) fitRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, 0.96, true);
 }
 function fitCurrentMap() {
     const sel = selected && players.get(selected);
     if (!sel) return fitRegion(mainRegion());
-    const map = sel.data.map, o = gridOffset(map), mi = getMapImage(map);
+    const map = sel.data.map, o = toSpace(map, 0, 0), mi = getMapImage(map);
     const w = (mi && mi.ok) ? mi.w : WORLD.mapW, h = (mi && mi.ok) ? mi.h : WORLD.mapH;
-    if (o) fitRect(o.x, o.y, w, h); else fitRect(0, 0, w, h);
+    fitRect(o.x, o.y, w, h);
     cam.x = sel.disp.x + .5; cam.y = sel.disp.y + .5;
 }
 
@@ -283,9 +335,10 @@ function frame() {
     const overview = !!viewRegion || !sel;
     const fitKey = viewSpace + (overview ? ':overview' : '');
     if (fittedFor !== fitKey) {
-        const mi = sel && !isRegion(viewSpace) ? getMapImage(sel.data.map) : null;
-        if (overview) { fitRegion(viewSpace); fittedFor = fitKey; }
-        else if (isRegion(viewSpace) || (mi && (mi.ok || mi.failed))) { fitCurrentMap(); fittedFor = fitKey; }
+        const mi = !isArea(viewSpace) ? getMapImage(viewSpace) : null;
+        if (overview && isArea(viewSpace)) { fitRegion(viewSpace); fittedFor = fitKey; }
+        else if (overview) { if (mi.ok || mi.failed) { fitRect(0, 0, mi.ok ? mi.w : WORLD.mapW, mi.ok ? mi.h : WORLD.mapH); fittedFor = fitKey; } }
+        else if (isArea(viewSpace) || (mi && (mi.ok || mi.failed))) { fitCurrentMap(); fittedFor = fitKey; }
     }
     if (follow && sel && sel.space === viewSpace) {
         cam.x += (sel.disp.x + .5 - cam.x) * 0.15;
@@ -298,9 +351,17 @@ function frame() {
     ctx.imageSmoothingEnabled = cam.zoom < 8;   // crisp pixels up close, smooth when zoomed out
 
     let missing = false;
-    if (isRegion(viewSpace)) {
-        for (const m of mapsIn(viewSpace)) {
-            const o = gridOffset(m), mi = getMapImage(m);
+    if (isLayer(viewSpace)) {   // faint surface underneath, so you can tell where underground places are
+        ctx.globalAlpha = 0.13;
+        for (const { map: m, o } of placedMaps(mainRegion())) {
+            const mi = getMapImage(m);
+            if (mi.ok && inView(o.x, o.y, WORLD.mapW, WORLD.mapH)) { const [sx, sy] = toScreen(o.x, o.y); ctx.drawImage(mi.img, sx, sy, mi.w * cam.zoom, mi.h * cam.zoom); }
+        }
+        ctx.globalAlpha = 1;
+    }
+    if (isArea(viewSpace)) {
+        for (const { map: m, o } of placedMaps(viewSpace)) {
+            const mi = getMapImage(m);
             if (!inView(o.x, o.y, WORLD.mapW, WORLD.mapH)) continue;
             if (mi.ok) { const [sx, sy] = toScreen(o.x, o.y); ctx.drawImage(mi.img, sx, sy, mi.w * cam.zoom, mi.h * cam.zoom); }
         }
@@ -309,22 +370,22 @@ function frame() {
         drawMapBorders();
         drawAreaLabels();
     } else {
-        const mi = getMapImage(sel.data.map);
+        const mi = getMapImage(viewSpace);
         if (mi.ok) { const [sx, sy] = toScreen(0, 0); ctx.drawImage(mi.img, sx, sy, mi.w * cam.zoom, mi.h * cam.zoom); }
         missing = mi.failed;
         drawGrid(mi.ok);
-        if (showHeat) drawHeatMap(sel.data.map, 0, 0);
+        if (showHeat) drawHeatMap(viewSpace, 0, 0);
     }
 
     for (const p of players.values()) drawTrail(p);
     for (const p of players.values()) if (p.space === viewSpace && isOnline(p.data)) drawRoute(p);
-    if (isRegion(viewSpace)) for (const p of players.values()) if (!isRegion(p.space) && parentMap(p.data.map) && regionOf.get(parentMap(p.data.map)) === viewSpace) drawInside(p, now);
+    if (isRegion(viewSpace)) for (const p of players.values()) if (!isRegion(p.space) && parentMap(p.data.map) && regionNear(parentMap(p.data.map)) === viewSpace) drawInside(p, now);
     for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayer(p, false, now);
     if (sel && sel.space === viewSpace) drawPlayer(sel, true, now);
 
     if (errorText && players.size) banner(errorText);
-    else if (sel && !isRegion(viewSpace) && missing) banner(`No map picture for “${sel.data.map}”, showing a grid instead.`);
-    else if (sel && !isRegion(viewSpace)) banner(`${sel.data.name} is in ${placeName(sel.data)}. Press “world” to see the area around it.`);
+    else if (!isArea(viewSpace) && missing) banner(`No map picture for “${viewSpace}”, showing a grid instead.`);
+    else if (sel && sel.space === viewSpace && !isArea(viewSpace)) banner(`${sel.data.name} is in ${placeName(sel.data)}. Press “world” to see the area around it.`);
     else if (DEMO) banner('Demo mode: made-up players walking around.');
     else banner(null);
 
@@ -346,8 +407,7 @@ function drawGrid(onImage) {
 function drawMapBorders() {
     if (cam.zoom > 20) return;
     ctx.strokeStyle = 'rgba(14,16,19,.35)'; ctx.lineWidth = 1;
-    for (const m of mapsIn(viewSpace)) {
-        const o = gridOffset(m);
+    for (const { o } of placedMaps(viewSpace)) {
         if (!inView(o.x, o.y, WORLD.mapW, WORLD.mapH)) continue;
         const [sx, sy] = toScreen(o.x, o.y);
         ctx.strokeRect(Math.round(sx) + .5, Math.round(sy) + .5, WORLD.mapW * cam.zoom, WORLD.mapH * cam.zoom);
@@ -398,9 +458,8 @@ function drawHeatMap(map, ox, oy) {
 }
 function drawHeatWorld() {
     if (!heatData) return;
-    for (const m of Object.keys(heatData)) {
-        const o = regionOf.get(m) === viewSpace && gridOffset(m);
-        if (o && inView(o.x, o.y, WORLD.mapW, WORLD.mapH)) drawHeatMap(m, o.x, o.y);
+    for (const { map: m, o } of placedMaps(viewSpace)) {
+        if (heatData[m.replace(/[.#$\[\]\/]/g, '_')] && inView(o.x, o.y, WORLD.mapW, WORLD.mapH)) drawHeatMap(m, o.x, o.y);
     }
 }
 
@@ -464,13 +523,20 @@ function drawPlayer(p, isSel, now) {
     if (cam.zoom >= 4 || isSel) label(p.data.name, on ? activity(p.data.act) : 'offline', x, y - r - 6, isSel);
 }
 
+function whereInside(map) {
+    const place = PLACES.find(q => q.map === map);
+    if (place) return place.name.toLowerCase();
+    const suffix = (PARENT_RE.exec(map || '') || [])[2] || '';
+    if (/^inside/.test(suffix)) return 'inside';
+    return suffix.replace(/_/g, ' ').replace(/(\D)(\d+)$/, '$1 $2');
+}
 function drawInside(p, now) {   // someone inside a building: hollow marker in the middle of the map outside
     const o = gridOffset(parentMap(p.data.map));
     const [x, y] = toScreen(o.x + WORLD.mapW / 2, o.y + WORLD.mapH / 2);
     const r = Math.max(5, Math.min(14, cam.zoom * 0.22));
     ctx.strokeStyle = isOnline(p.data) ? OTHER : OFF; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
-    if (cam.zoom >= 4) label(p.data.name, 'inside', x, y - r - 6, false);
+    if (cam.zoom >= 4) label(p.data.name, whereInside(p.data.map), x, y - r - 6, false);
 }
 
 function roundRect(x, y, w, h, r) {
@@ -488,7 +554,7 @@ function banner(text) {
 
 // ---------- Controls ----------
 function setZoom(z, cx = W / 2, cy = H / 2) {   // zoom around a screen point
-    const nz = Math.max(1.5, Math.min(160, z));
+    const nz = Math.max(0.4, Math.min(160, z));
     const wx = cam.x + (cx - W / 2) / cam.zoom, wy = cam.y + (cy - H / 2) / cam.zoom;
     cam.zoom = nz;
     if (!follow) { cam.x = wx - (cx - W / 2) / nz; cam.y = wy - (cy - H / 2) / nz; }
@@ -500,7 +566,7 @@ $('fitMap').onclick = () => { viewRegion = null; fittedFor = null; follow = true
 $('fitWorld').onclick = () => {
     const sel = selected && players.get(selected);
     // the region the selected player is in (or the one outside their building), else the mainland
-    viewRegion = sel ? (isRegion(sel.space) ? sel.space : regionOf.get(parentMap(sel.data.map)) || mainRegion()) : mainRegion();
+    viewRegion = sel ? (isArea(sel.space) ? sel.space : regionNear(parentMap(sel.data.map)) || mainRegion()) : mainRegion();
     stopFollow(); fittedFor = null;
 };
 followBtn.onclick = () => { follow = !follow; followBtn.classList.toggle('on', follow); };
@@ -513,11 +579,15 @@ $('copyLink').onclick = async () => {
 const regionSel = $('region');
 regionSel.onchange = () => { if (!regionSel.value) return; viewRegion = regionSel.value; stopFollow(); fittedFor = null; };
 function renderRegions() {
-    const opts = regions.map(r => {
-        const n = [...players.values()].filter(p => isOnline(p.data) && (p.space === r.id || regionOf.get(parentMap(p.data.map)) === r.id)).length;
-        return `<option value="${esc(r.id)}"${r.id === viewSpace ? ' selected' : ''}>${esc(regionName(r))}${n ? ` · ${n}` : ''}</option>`;
-    });
-    const html = (isRegion(viewSpace) ? '' : '<option value="" selected>inside a building</option>') + opts.join('');
+    const count = test => [...players.values()].filter(p => isOnline(p.data) && test(p)).length;
+    const opt = (value, label, n) => `<option value="${esc(value)}"${value === viewSpace ? ' selected' : ''}>${esc(label)}${n ? ` · ${n}` : ''}</option>`;
+    const opts = regions.map(r => opt(r.id, regions.length > 1 ? `Surface · ${regionName(r)}` : 'Surface',
+        count(p => p.space === r.id || (!isArea(p.space) && regionNear(parentMap(p.data.map)) === r.id))));
+    for (const L of layersKnown()) opts.push(opt('U:' + L, `Layer ${L}`, count(p => p.space === 'U:' + L)));
+    const known = isArea(viewSpace);
+    const sel = selected && players.get(selected);
+    const here = sel && sel.space === viewSpace ? placeName(sel.data) : viewSpace;
+    const html = (known ? '' : `<option value="" selected>${esc(here)}</option>`) + opts.join('');
     if (regionSel.dataset.html !== html) { regionSel.innerHTML = html; regionSel.dataset.html = html; }
 }
 setInterval(renderRegions, 500);
@@ -618,7 +688,10 @@ function startDemo() {
     upsert('demo2', { name: 'afk_fisher', map: 'm1001_1000', x: 3, y: 10, tx: 3, ty: 10, online: true, t: Date.now(), area: 'Riverside', act: 'fishing', hp: 41, mhp: 41, lvl: 388 });
     upsert('demo3', { name: 'shopkeeper_fan', map: 'm1002_1000_inside1', x: 5, y: 5, tx: 5, ty: 5, online: true, t: Date.now(), act: 'stand', lvl: 77 });
     upsert('demo4', { name: 'snow_walker', map: 'm1013_1141', x: 10, y: 7, tx: 10, ty: 7, online: true, t: Date.now(), area: 'Frostvale', act: 'woodcutting', hp: 50, mhp: 60, lvl: 512 });
-    setInterval(() => { for (const k of ['demo2', 'demo3', 'demo4']) { const p = players.get(k); if (p) p.data.t = Date.now(); } }, 1000);
+    upsert('demo5', { name: 'sand_digger', map: 'm1011_972', x: 8, y: 12, tx: 8, ty: 12, online: true, t: Date.now(), area: 'Desert', act: 'dig', lvl: 1303 });
+    upsert('demo6', { name: 'demon_slayer', map: 'm1000_1000_hell2', x: 9, y: 8, tx: 9, ty: 8, online: true, t: Date.now(), area: 'Hell (Level 2)', act: 'attack', hp: 70, mhp: 89, lvl: 999 });
+    upsert('demo7', { name: 'sneaky_pete', map: 'm1008_1003_thieves_hideout', x: 11, y: 7, tx: 11, ty: 7, online: true, t: Date.now(), area: 'Thieves Hideout', act: 'stand', lvl: 640 });
+    setInterval(() => { for (const k of ['demo2', 'demo3', 'demo4', 'demo5', 'demo6', 'demo7']) { const p = players.get(k); if (p) p.data.t = Date.now(); } }, 1000);
 }
 function demoHeat() {
     heatData = {};
