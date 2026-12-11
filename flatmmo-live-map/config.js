@@ -45,11 +45,23 @@ window.LIVE_CONFIG = {
     { x: [1005, 1025], y: [1136, 1160], dx: -1, dy: -147 },  // Frostvale: its train station (m1013_1140) sits where the desert railway turns north (m1013_972, by the Jafa outpost)
   ],
   // Underground layers. Each map is drawn on its layer right under the map it belongs to (m1000_1000_hell2 sits under m1000_1000).
-  // Hell levels and anything called hideout/sewers/cave/mine/dungeon are picked up automatically; list others here.
+  // Any map named like mX_Y_something (except house interiors, "_insideN") that isn't listed goes on layer 1 automatically
+  // (names with "sewer" go on "1 sewers"). Hell levels (_hellN) get their level. List a map here to choose its layer;
+  // a value like '1 sewers' makes a separate dropdown entry for places at the same depth that would overlap.
   underground: {
+    // The Mine (Everbrook). 1st floor is the surface map m1002_1000 (Dwarf Salesman, furnace).
+    m1002_1000_inside1: 1,          // 2nd floor (iron, silver, giant ore)
+    m1001_1000_charcoal: 1,         // Kiln Room, west of the 2nd floor
+    m1002_1001_prospecting: 1,      // Prospecting Area, through the hole north of the 2nd floor
+    m1001_1000_charcoal_under: 2,   // Gem Mine, ladder under the Mossy Rock in the Kiln Room
+    // Hell
     m1000_1000_hell: 1, m1000_1000_hell2: 2, m1000_1000_hell3: 3, m1000_1000_hell4: 4, m1000_1000_hell5: 5,
+    // Thieves hideout and Frostvale caves
     m1008_1003_thieves_hideout: 1,
-    m1002_1001_sewers: 1,
+    m1013_1142_cave: 1, m1015_1143_cave: 1, m1016_1143_cave: 1,
+    // Sewers (manhole in Everbrook Center): same depth as the mine but under the same maps, so they get their own entry
+    m1002_1000_sewers: '1 sewers', m1002_1001_sewers: '1 sewers', m1002_999_sewers: '1 sewers',
+    m1003_999_sewers: '1 sewers', m1004_999_sewers: '1 sewers', m1001_999_under: '1 sewers',
   },
   // Names for regions, keyed by any map in that region. Unnamed regions use the town labels players report.
   regionNames: {

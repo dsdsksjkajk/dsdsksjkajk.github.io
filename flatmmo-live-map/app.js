@@ -48,12 +48,18 @@ const isRegion = s => typeof s === 'string' && s.startsWith('R:');
 // Underground layers: hell levels, hideouts, sewers… drawn at the spot of the map above them ("U:1" = layer 1).
 const UNDER = C.underground || {};
 const knownUnder = new Set(Object.keys(UNDER));
+// A layer is "1", "2", … or "1 sewers" for a second set of places at the same depth that would otherwise overlap.
 function layerOf(map) {
-    if (UNDER[map] != null) return UNDER[map];
+    if (UNDER[map] != null) return String(UNDER[map]);
     const m = PARENT_RE.exec(map || ''); if (!m) return null;
-    const h = /^hell(\d*)$/.exec(m[2]); if (h) return +(h[1] || 1);
-    if (/hideout|sewer|cave|dungeon|mine|basement|crypt|cellar|tunnel/.test(m[2])) return 1;
-    return null;
+    const h = /^hell(\d*)$/.exec(m[2]); if (h) return String(h[1] || 1);
+    if (/^inside\d*$/.test(m[2])) return null;   // house interiors get their own little view
+    if (/sewer/.test(m[2])) return '1 sewers';
+    return '1';                                  // anything else under a map (mines, caves…) starts on layer 1
+}
+function layerLabel(L) {
+    const m = /^(\d+)\s*(.*)$/.exec(String(L));
+    return m ? 'Layer ' + m[1] + (m[2] ? ' · ' + m[2][0].toUpperCase() + m[2].slice(1) : '') : 'Layer ' + L;
 }
 const isLayer = s => typeof s === 'string' && s.startsWith('U:');
 const isArea = s => isRegion(s) || isLayer(s);   // a view made of several maps
@@ -284,7 +290,7 @@ function areaBounds(space) {
     }
     return isFinite(x0) ? { x0, y0, x1, y1 } : null;
 }
-const layersKnown = () => [...new Set([...knownUnder].map(layerOf).filter(Boolean))].sort((a, b) => a - b);
+const layersKnown = () => [...new Set([...knownUnder].map(layerOf).filter(Boolean))].sort((a, b) => parseInt(a) - parseInt(b) || a.localeCompare(b));
 knownUnder.forEach(getMapImage);
 
 // ---------- Camera ----------
@@ -583,7 +589,7 @@ function renderRegions() {
     const opt = (value, label, n) => `<option value="${esc(value)}"${value === viewSpace ? ' selected' : ''}>${esc(label)}${n ? ` · ${n}` : ''}</option>`;
     const opts = regions.map(r => opt(r.id, regions.length > 1 ? `Surface · ${regionName(r)}` : 'Surface',
         count(p => p.space === r.id || (!isArea(p.space) && regionNear(parentMap(p.data.map)) === r.id))));
-    for (const L of layersKnown()) opts.push(opt('U:' + L, `Layer ${L}`, count(p => p.space === 'U:' + L)));
+    for (const L of layersKnown()) opts.push(opt('U:' + L, layerLabel(L), count(p => p.space === 'U:' + L)));
     const known = isArea(viewSpace);
     const sel = selected && players.get(selected);
     const here = sel && sel.space === viewSpace ? placeName(sel.data) : viewSpace;
@@ -686,12 +692,13 @@ function startDemo() {
             hp: 23, mhp: 30, lvl: 142, path: ahead });
     }, 200);
     upsert('demo2', { name: 'afk_fisher', map: 'm1001_1000', x: 3, y: 10, tx: 3, ty: 10, online: true, t: Date.now(), area: 'Riverside', act: 'fishing', hp: 41, mhp: 41, lvl: 388 });
-    upsert('demo3', { name: 'shopkeeper_fan', map: 'm1002_1000_inside1', x: 5, y: 5, tx: 5, ty: 5, online: true, t: Date.now(), act: 'stand', lvl: 77 });
+    upsert('demo3', { name: 'shopkeeper_fan', map: 'm1001_1001_inside1', x: 5, y: 5, tx: 5, ty: 5, online: true, t: Date.now(), act: 'stand', lvl: 77 });
     upsert('demo4', { name: 'snow_walker', map: 'm1013_1141', x: 10, y: 7, tx: 10, ty: 7, online: true, t: Date.now(), area: 'Frostvale', act: 'woodcutting', hp: 50, mhp: 60, lvl: 512 });
     upsert('demo5', { name: 'sand_digger', map: 'm1011_972', x: 8, y: 12, tx: 8, ty: 12, online: true, t: Date.now(), area: 'Desert', act: 'dig', lvl: 1303 });
     upsert('demo6', { name: 'demon_slayer', map: 'm1000_1000_hell2', x: 9, y: 8, tx: 9, ty: 8, online: true, t: Date.now(), area: 'Hell (Level 2)', act: 'attack', hp: 70, mhp: 89, lvl: 999 });
     upsert('demo7', { name: 'sneaky_pete', map: 'm1008_1003_thieves_hideout', x: 11, y: 7, tx: 11, ty: 7, online: true, t: Date.now(), area: 'Thieves Hideout', act: 'stand', lvl: 640 });
-    setInterval(() => { for (const k of ['demo2', 'demo3', 'demo4', 'demo5', 'demo6', 'demo7']) { const p = players.get(k); if (p) p.data.t = Date.now(); } }, 1000);
+    upsert('demo8', { name: 'iron_miner', map: 'm1002_1000_inside1', x: 6, y: 5, tx: 6, ty: 5, online: true, t: Date.now(), area: 'Town: Everbrook', act: 'mining', lvl: 820 });
+    setInterval(() => { for (const k of ['demo2', 'demo3', 'demo4', 'demo5', 'demo6', 'demo7', 'demo8']) { const p = players.get(k); if (p) p.data.t = Date.now(); } }, 1000);
 }
 function demoHeat() {
     heatData = {};
