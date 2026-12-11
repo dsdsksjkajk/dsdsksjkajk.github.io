@@ -85,7 +85,7 @@ footer{margin-top:70px;color:var(--muted);font-size:13px}
           <span class="proj-name">FlatMMO live map</span>
           <span class="proj-desc">See where players are in the game right now, moving live. Share your own dot with the userscript.</span>
         </span>
-        <span class="proj-tag">Live</span>
+        <span class="proj-tag" id="live-tag">Live</span>
       </a>
     </li>
     <li>
@@ -120,6 +120,21 @@ footer{margin-top:70px;color:var(--muted);font-size:13px}
   <footer>More soon.</footer>
 </div>
 
+<script>
+/* live map: show how many players are sharing their position right now */
+(function(){
+  var DB = 'https://flatmmo-live-map-default-rtdb.europe-west1.firebasedatabase.app';
+  function update(){
+    var since = Date.now() - 45000;
+    fetch(DB + '/players.json?orderBy=%22t%22&startAt=' + since).then(function(r){ return r.ok ? r.json() : null; }).then(function(all){
+      if (!all) return;
+      var n = 0; for (var k in all) if (all[k] && all[k].online !== false) n++;
+      document.getElementById('live-tag').textContent = n ? n + ' online' : 'Live';
+    }).catch(function(){});
+  }
+  update(); setInterval(update, 30000);
+})();
+</script>
 <script>
 (function(){
 'use strict';

@@ -36,10 +36,23 @@ The **Live map** pill sits in the bottom-left corner, next to the Art button:
 - 🟢 **Live**: your dot is on the map.
 - Click the pill to **Hide me / Show me** or open the map.
 
+## Features
+
+- **World view**: the overworld maps (`mXXXX_YYYY`) are stitched into one zoomable world. Use **map** to zoom to the selected player's map, **world** to see everything, and drag or pinch to move around.
+- **Inside buildings**: players indoors get their own view, and show as a hollow marker on the overworld.
+- **Area names** come from the game's town label. **Activity** (walking, fishing, fighting…), HP and total level appear in the list.
+- **Planned route**: a dashed line to where someone is walking, ending in ✕.
+- **Trails**: the last ~400 steps of everyone you've watched since opening the page.
+- **heat** shows the tiles people have walked on today (UTC). The userscript saves this at most every 30 s.
+- **Follow links**: `…/flatmmo-live-map/?follow=NAME`. Clicking a player updates the address bar, and **copy link** copies it.
+- **Hub**: the live map's tag shows how many people are online.
+- **Transfer code**: in the game panel, **Copy transfer code** in the old browser, then **Use a code** in the new one. Your name moves over straight away.
+
 ## What the rules allow
 
 - Anyone can read the map.
-- A browser "claims" a player name the first time it sends it. Other browsers can't overwrite that name until it has had no updates for an hour. Playing from a new browser therefore means waiting an hour, or deleting the old entry in the Firebase console.
+- A browser "claims" a player name the first time it sends it. Other browsers can't overwrite that name until it has had no updates for an hour, unless they use your transfer code.
+- Heatmap entries (`heat/DAY/MAP/NAME`) can only be written by whoever owns that player name.
 - Timestamps come from the server, only known fields are accepted, and coordinates must be sensible numbers.
 
 ## Free plan limits (Spark)
@@ -50,6 +63,6 @@ The **Live map** pill sits in the bottom-left corner, next to the Art button:
 
 ## Troubleshooting
 
-- The pill says "That name is being used by another browser": see the name-claiming rule above.
+- The pill says "That name is being used by another browser": use a transfer code from the old browser, or wait an hour.
 - If the dot stops updating after a game update, type `dsLiveMap.state()` in the game's console to see what the script reads.
 - Add `?demo` to the map URL to see it with made-up players.

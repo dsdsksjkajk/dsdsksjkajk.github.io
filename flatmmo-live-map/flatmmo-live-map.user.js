@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      2.0.0
+// @version      3.0.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -21,10 +21,12 @@
     const DB_URL = 'https://flatmmo-live-map-default-rtdb.europe-west1.firebasedatabase.app';
     const MAP_URL = 'https://dsdsksjkajk.github.io/flatmmo-live-map/';
     const SEND_EVERY_MS = 200;     // fastest send rate while moving (5 per second)
-    const HEARTBEAT_MS = 10000;    // still send while standing still, so the map knows you're online
-    const RT_KEY = 'dsLiveMap_fb_rt', PAUSE_KEY = 'dsLiveMap_paused';
+    const HEARTBEAT_MS = 20000;    // while standing still, one update every 20 s so the map knows you're online
+    const HEAT_EVERY_MS = 30000;   // save "where I've been today" at most every 30 s
+    const RT_KEY = 'dsLiveMap_fb_rt', PAUSE_KEY = 'dsLiveMap_paused', HEAT_KEY = 'dsLiveMap_heat';
 
     const DB = DB_URL.replace(/\/+$/, '');
+    const keyFor = s => String(s).replace(/[.#$\[\]\/]/g, '_').slice(0, 60);
 
     /* ---------------- invisible anonymous sign-in (no account, nothing to type) ----------------
        Each browser gets its own random ID, so nobody else can move your dot. */
@@ -65,30 +67,90 @@
             }
             return this._p.then(() => this.token);
         },
+        // Transfer code = this browser's login token. Using it in another browser makes that browser "you".
+        async useCode(code) {
+            const old = this.refresh;
+            this.refresh = code.trim(); this.token = null; this.expires = 0;
+            try { await this.refreshNow(); } catch (e) { this.refresh = old; throw new Error("That code didn't work."); }
+        },
     };
 
-    /* ---------------- read position from the game ----------------
-       Game globals (flatmmo.com/js/*.js): Globals.local_username, players[name], current_map, TILE_SIZE (64).
-       players[name].x/.y = tile, .client_x/.client_y = pixels following the walk animation. */
+    /* ---------------- read state from the game ----------------
+       Game globals (flatmmo.com/js/*.js): Globals.local_username, players[name], current_map,
+       current_town_label, active_animations[name].animation_name, TILE_SIZE (64).
+       players[name]: x/y = tile, client_x/client_y = pixels following the walk,
+       client_pathing = remaining walk waypoints (pixels), hp/max_hp, total_level, in_combat_ticker. */
+    const g = (fn, fallback) => { try { const v = fn(); return v === undefined ? fallback : v; } catch (e) { return fallback; } };
+
     function readState() {
         try {
             if (typeof Globals === 'undefined' || !Globals.local_username || typeof players === 'undefined') return null;
-            const me = players[Globals.local_username];
+            const name = Globals.local_username;
+            const me = players[name];
             if (!me) return null;
             const ts = (typeof TILE_SIZE === 'number' && TILE_SIZE > 0) ? TILE_SIZE : 64;
             let x, y;
             if (typeof me.client_x === 'number' && typeof me.client_y === 'number') { x = me.client_x / ts; y = me.client_y / ts; }
             else { x = parseFloat(me.x); y = parseFloat(me.y); }
             if (!isFinite(x) || !isFinite(y)) return null;
-            return {
-                name: String(Globals.local_username).slice(0, 40),
+
+            let area = g(() => current_town_label, '');
+            if (!area || area === 'None' || area === 'n/a') area = '';
+
+            let act = g(() => active_animations[name].animation_name, '') || '';
+            if (me.in_combat_ticker > 0 && (act === '' || act === 'stand')) act = 'fight';
+
+            const path = Array.isArray(me.client_pathing)
+                ? me.client_pathing.slice(0, 60).map(p => Math.round(p.x / ts) + ',' + Math.round(p.y / ts)).join(' ')
+                : '';
+
+            const s = {
+                name: String(name).slice(0, 40),
                 map: String((typeof current_map === 'string' && current_map) || me.current_map_name || 'unknown').slice(0, 60),
                 x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100,
                 tx: parseInt(me.x, 10) || 0, ty: parseInt(me.y, 10) || 0,
+                area: String(area).slice(0, 40),
+                act: String(act).slice(0, 24),
+                path: path.slice(0, 600),
             };
+            if (isFinite(+me.hp)) s.hp = +me.hp;
+            if (isFinite(+me.max_hp)) s.mhp = +me.max_hp;
+            if (isFinite(+me.total_level)) s.lvl = +me.total_level;
+            return s;
         } catch (e) { return null; }
     }
-    const keyFor = name => String(name).replace(/[.#$\[\]\/]/g, '_').slice(0, 40);
+
+    /* ---------------- "where I've been today" (for the heatmap) ---------------- */
+    const today = () => new Date().toISOString().slice(0, 10);   // UTC day
+    let heat = { day: today(), maps: {} };   // map -> Set of "x,y"
+    try {
+        const raw = JSON.parse(localStorage.getItem(HEAT_KEY) || 'null');
+        if (raw && raw.day === today()) for (const [m, list] of Object.entries(raw.maps)) heat.maps[m] = new Set(list);
+    } catch (e) { /* ignore */ }
+    const heatDirty = new Set();
+    let heatLastSave = 0, heatInFlight = false;
+
+    function noteHeat(s) {
+        if (heat.day !== today()) { heat = { day: today(), maps: {} }; heatDirty.clear(); }
+        const set = heat.maps[s.map] || (heat.maps[s.map] = new Set());
+        const k = Math.floor(s.x + 0.01) + ',' + Math.floor(s.y + 0.01);
+        if (!set.has(k) && set.size < 600) { set.add(k); heatDirty.add(s.map); }
+    }
+
+    async function saveHeat(name) {
+        if (heatInFlight || !heatDirty.size || Date.now() - heatLastSave < HEAT_EVERY_MS) return;
+        heatInFlight = true; heatLastSave = Date.now();
+        try {
+            try { localStorage.setItem(HEAT_KEY, JSON.stringify({ day: heat.day, maps: Object.fromEntries(Object.entries(heat.maps).map(([m, s]) => [m, [...s]])) })); } catch (e) { /* ignore */ }
+            const token = await A.getToken();
+            for (const m of [...heatDirty]) {
+                const val = [...heat.maps[m]].join(' ').slice(0, 4000);
+                const r = await fetch(`${DB}/heat/${heat.day}/${encodeURIComponent(keyFor(m))}/${encodeURIComponent(keyFor(name))}.json?auth=${token}`,
+                    { method: 'PUT', body: JSON.stringify(val) });
+                if (r.ok) heatDirty.delete(m);
+            }
+        } catch (e) { /* try again later */ } finally { heatInFlight = false; }
+    }
 
     /* ---------------- send loop ---------------- */
     let paused = false, inFlight = false, lastSent = null, lastSentAt = 0, backoffUntil = 0;
@@ -101,29 +163,33 @@
         if (r.status === 401 && !retried) {
             const j = await r.json().catch(() => ({}));
             if (/expired/i.test(j.error || '')) { A.expires = 0; return put(state, true); }
-            const e = new Error('That name is being used by another browser. It frees up after an hour of no updates.'); e.taken = true; throw e;
+            const e = new Error('That name is being used by another browser. Use a transfer code, or wait an hour.'); e.taken = true; throw e;
         }
         if (!r.ok) throw new Error('Map server said HTTP ' + r.status);
     }
+
+    const changed = (a, b) => !b || a.x !== b.x || a.y !== b.y || a.map !== b.map || a.path !== b.path
+        || a.act !== b.act || a.area !== b.area || a.hp !== b.hp || a.lvl !== b.lvl;
 
     async function tick() {
         if (paused || inFlight || Date.now() < backoffUntil) return;
         const s = readState();
         if (!s) return setStatus('wait', 'Waiting for the game to load…');
-        const moved = !lastSent || s.x !== lastSent.x || s.y !== lastSent.y || s.map !== lastSent.map;
-        if (!moved && Date.now() - lastSentAt < HEARTBEAT_MS) return;
+        noteHeat(s);
+        if (!changed(s, lastSent) && Date.now() - lastSentAt < HEARTBEAT_MS) { saveHeat(s.name); return; }
 
         inFlight = true;
         try {
             await put(s);
             lastSent = s; lastSentAt = Date.now();
-            setStatus('live', `Live · ${s.map} (${s.tx}, ${s.ty})`);
+            setStatus('live', `Live · ${s.area || s.map} (${s.tx}, ${s.ty})`);
+            saveHeat(s.name);
         } catch (e) {
             console.warn('[live map]', e);
             const m = e.message || '';
             setStatus('bad', /Failed to fetch|NetworkError/i.test(m) ? "Can't reach the map server."
                 : /ADMIN_ONLY_OPERATION|OPERATION_NOT_ALLOWED/i.test(m) ? 'Turn on Anonymous sign-in in Firebase' : m);
-            backoffUntil = Date.now() + (e.taken ? 60000 : 3000);
+            backoffUntil = Date.now() + (e.taken ? 30000 : 3000);
         } finally { inFlight = false; }
     }
 
@@ -131,7 +197,7 @@
         if (!A.token || !lastSent) return;
         try {
             fetch(`${DB}/players/${encodeURIComponent(keyFor(lastSent.name))}.json?auth=${A.token}`, {
-                method: 'PATCH', keepalive: true, body: JSON.stringify({ online: false, t: { '.sv': 'timestamp' } }),
+                method: 'PATCH', keepalive: true, body: JSON.stringify({ online: false, path: '', t: { '.sv': 'timestamp' } }),
             }).catch(() => {});
         } catch (e) { /* page closing */ }
     }
@@ -144,11 +210,14 @@
         padding:5px 11px;cursor:pointer;user-select:none;max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       #dslm .pill:hover{border-color:#E8A33D}
       #dslm .d{width:8px;height:8px;border-radius:50%;flex:none;background:#8B8F98}
-      #dslm .box{position:absolute;left:0;bottom:36px;width:250px;background:#171A1F;border:1px solid #2A2E35;border-radius:12px;padding:12px}
+      #dslm .box{position:absolute;left:0;bottom:36px;width:270px;background:#171A1F;border:1px solid #2A2E35;border-radius:12px;padding:12px}
       #dslm h4{margin:0 0 8px;font:700 13px/1.2 'JetBrains Mono',ui-monospace,monospace;color:#E8A33D}
+      #dslm h5{margin:12px 0 4px;font:600 12px/1.2 Inter,sans-serif;color:#8B8F98;border-top:1px solid #2A2E35;padding-top:10px}
       #dslm button{font:inherit;color:#ECE9E4;background:transparent;border:1px solid #2A2E35;border-radius:999px;padding:5px 11px;cursor:pointer;margin:2px 4px 2px 0}
       #dslm button:hover{border-color:#E8A33D;color:#E8A33D}
+      #dslm input{width:100%;margin:4px 0;padding:6px 9px;border-radius:8px;border:1px solid #2A2E35;background:#0E1013;color:#ECE9E4;font:12px monospace}
       #dslm .m{color:#8B8F98;font-size:12px;margin:6px 0 0}
+      #dslm .bad{color:#FF7B7B} #dslm .good{color:#7CD992}
     `;
     const root = document.createElement('div');
     root.id = 'dslm';
@@ -158,16 +227,43 @@
         <div>Your dot is <b class="state"></b> on the public map.</div>
         <p class="m status"></p>
         <div style="margin-top:8px"><button data-a="pause"></button><button data-a="open">Open map</button></div>
+        <h5>Moving to another browser or PC?</h5>
+        <div><button data-a="copy">Copy transfer code</button><button data-a="use">Use a code</button></div>
+        <div class="usebox" hidden><input class="code" placeholder="Paste the code from your other browser"><button data-a="apply">Apply</button></div>
+        <p class="m tmsg"></p>
       </div>
       <div class="pill" title="FlatMMO live map"><span class="d"></span><span class="t">Live map</span></div>`;
     const $ = sel => root.querySelector(sel);
+    const tmsg = (t, cls) => { $('.tmsg').textContent = t; $('.tmsg').className = 'm tmsg ' + (cls || ''); };
     $('.pill').onclick = () => { $('.box').hidden = !$('.box').hidden; renderBox(); };
-    $('[data-a=open]').onclick = () => window.open(MAP_URL, '_blank', 'noopener');
+    $('[data-a=open]').onclick = () => {
+        const name = g(() => Globals.local_username, '');
+        window.open(MAP_URL + (name ? '?follow=' + encodeURIComponent(name) : ''), '_blank', 'noopener');
+    };
     $('[data-a=pause]').onclick = () => {
         paused = !paused;
         try { localStorage.setItem(PAUSE_KEY, paused ? '1' : '0'); } catch (e) { /* ignore */ }
         if (paused) { markOffline(); setStatus('off', 'Hidden from the map'); } else { lastSent = null; backoffUntil = 0; setStatus('wait', 'Starting…'); }
         renderBox();
+    };
+    $('[data-a=copy]').onclick = async () => {
+        try {
+            await A.getToken();
+            await navigator.clipboard.writeText(A.refresh);
+            tmsg('Copied. Paste it with "Use a code" in the other browser. Keep it private: it lets that browser move your dot.', 'good');
+        } catch (e) { tmsg("Couldn't copy: " + e.message, 'bad'); }
+    };
+    $('[data-a=use]').onclick = () => { $('.usebox').hidden = !$('.usebox').hidden; };
+    $('[data-a=apply]').onclick = async () => {
+        const code = $('.code').value;
+        if (!code.trim()) return tmsg('Paste a code first.', 'bad');
+        tmsg('Checking…');
+        try {
+            await A.useCode(code);
+            $('.code').value = ''; $('.usebox').hidden = true;
+            lastSent = null; backoffUntil = 0;
+            tmsg('Done. This browser now owns your name.', 'good');
+        } catch (e) { tmsg(e.message, 'bad'); }
     };
 
     let statusText = '';

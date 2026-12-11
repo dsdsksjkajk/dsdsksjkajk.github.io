@@ -15,7 +15,24 @@
         "ty":     { ".validate": "newData.isNumber()" },
         "online": { ".validate": "newData.isBoolean()" },
         "t":      { ".validate": "newData.isNumber()" },
+        "area":   { ".validate": "newData.isString() && newData.val().length <= 40" },
+        "act":    { ".validate": "newData.isString() && newData.val().length <= 24" },
+        "path":   { ".validate": "newData.isString() && newData.val().length <= 600" },
+        "hp":     { ".validate": "newData.isNumber()" },
+        "mhp":    { ".validate": "newData.isNumber()" },
+        "lvl":    { ".validate": "newData.isNumber()" },
         "$other": { ".validate": false }
+      }
+    },
+    "heat": {
+      ".read": true,
+      "$day": {
+        "$map": {
+          "$name": {
+            ".write": "auth != null && root.child('players').child($name).child('uid').val() === auth.uid",
+            ".validate": "newData.isString() && newData.val().length <= 4000 && $day.matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) && $map.length <= 60"
+          }
+        }
       }
     }
   }
