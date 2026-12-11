@@ -63,6 +63,15 @@ window.LIVE_CONFIG = {
     m1002_1000_sewers: '1 sewers', m1002_1001_sewers: '1 sewers', m1002_999_sewers: '1 sewers',
     m1003_999_sewers: '1 sewers', m1004_999_sewers: '1 sewers', m1001_999_under: '1 sewers',
   },
+  // Labels shown on the underground layers (and in the player list) for these maps.
+  placeNames: {
+    m1000_1000_hell: 'Hell 1', m1000_1000_hell2: 'Hell 2', m1000_1000_hell3: 'Hell 3', m1000_1000_hell4: 'Hell 4', m1000_1000_hell5: 'Hell 5',
+    m1002_1000_inside1: 'Mine · 2nd floor', m1001_1000_charcoal: 'Mine · Kiln Room', m1002_1001_prospecting: 'Mine · Prospecting',
+    m1001_1000_charcoal_under: 'Gem Mine',
+    m1008_1003_thieves_hideout: 'Thieves Hideout',
+    m1013_1142_cave: 'Frostvale cave', m1015_1143_cave: 'Frostvale cave', m1016_1143_cave: 'Frostvale cave',
+    m1002_1000_sewers: 'Sewer entrance', m1001_999_under: 'Sewers',
+  },
   // Names for regions, keyed by any map in that region. Unnamed regions use the town labels players report.
   regionNames: {
     m1000_1000: 'Mainland',

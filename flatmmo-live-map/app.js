@@ -40,7 +40,8 @@ function gridOffset(map) {
 // Maps whose grid positions are within 3 of each other belong to the same region; each region is its own view.
 const REGION_NAMES = C.regionNames || {};
 const JOIN = WORLD.joinWithin || 12;   // maps this close (in grid steps) share a view, sea gaps included
-const PLACES = C.places || [];        // single maps listed in the dropdown: hell levels, hideouts…
+const PLACES = C.places || [];
+const PLACE_NAMES = C.placeNames || {};   // labels for underground maps        // single maps listed in the dropdown: hell levels, hideouts…
 const gridMaps = new Set();
 const regionOf = new Map();   // map -> region id ("R:…")
 let regions = [];             // [{ id, maps, x0, y0, x1, y1, fixedName }]
@@ -219,7 +220,7 @@ function activity(raw) {
     return a.replace(/_/g, ' ');
 }
 
-const placeName = d => d.area || (PLACES.find(q => q.map === d.map) || {}).name || areaByMap.get(d.map) || (parentMap(d.map) && areaByMap.get(parentMap(d.map)) ? areaByMap.get(parentMap(d.map)) + ' (inside)' : d.map || '?');
+const placeName = d => PLACE_NAMES[d.map] || d.area || (PLACES.find(q => q.map === d.map) || {}).name || areaByMap.get(d.map) || (parentMap(d.map) && areaByMap.get(parentMap(d.map)) ? areaByMap.get(parentMap(d.map)) + ' (inside)' : d.map || '?');
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
@@ -374,7 +375,7 @@ function frame() {
         drawGrid(true);
         if (showHeat) drawHeatWorld();
         drawMapBorders();
-        drawAreaLabels();
+        if (isLayer(viewSpace)) drawPlaceLabels(); else drawAreaLabels();
     } else {
         const mi = getMapImage(viewSpace);
         if (mi.ok) { const [sx, sy] = toScreen(0, 0); ctx.drawImage(mi.img, sx, sy, mi.w * cam.zoom, mi.h * cam.zoom); }
@@ -440,6 +441,27 @@ function drawAreaLabels() {
         placed.push(r);
         ctx.fillStyle = 'rgba(14,16,19,.72)'; roundRect(x - tw / 2 - 8, y - 11, tw + 16, 22, 999); ctx.fill();
         ctx.fillStyle = '#ECE9E4'; ctx.fillText(area, x, y + 1);
+    }
+    ctx.textAlign = 'left';
+}
+
+// names of underground places, so they're easy to find on a layer
+function drawPlaceLabels() {
+    ctx.font = '600 12px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const placed = [];
+    for (const { map, o } of placedMaps(viewSpace)) {
+        const name = PLACE_NAMES[map]; if (!name) continue;
+        const close = cam.zoom > 14;   // up close: label at the top of the map, out of the way
+        const [x, y] = toScreen(o.x + WORLD.mapW / 2, close ? o.y : o.y + WORLD.mapH / 2);
+        const ly = close ? y + 16 : y;
+        const tw = ctx.measureText(name).width;
+        const r = { x0: x - tw / 2 - 8, x1: x + tw / 2 + 8, y0: ly - 11, y1: ly + 11 };
+        if (placed.some(q => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0)) continue;
+        placed.push(r);
+        ctx.fillStyle = 'rgba(14,16,19,.8)'; roundRect(r.x0, r.y0, tw + 16, 22, 999); ctx.fill();
+        ctx.strokeStyle = 'rgba(232,163,61,.45)'; ctx.lineWidth = 1; ctx.stroke();
+        ctx.fillStyle = '#ECE9E4'; ctx.fillText(name, x, ly + 1);
     }
     ctx.textAlign = 'left';
 }
