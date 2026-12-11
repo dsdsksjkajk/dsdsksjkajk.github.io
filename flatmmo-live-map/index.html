@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlatMMO Live Map</title>
+<style>
+  :root { --bg:#12141a; --panel:rgba(20,22,30,.88); --text:#e8eaf0; --muted:#8a90a2; --live:#3ddc84; --off:#ff5a5a; --accent:#ffcc33; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; overflow:hidden; }
+  canvas { display:block; width:100vw; height:100vh; cursor:grab; touch-action:none; }
+  canvas.dragging { cursor:grabbing; }
+  .panel { position:fixed; background:var(--panel); border:1px solid rgba(255,255,255,.08); border-radius:12px; padding:12px 14px; backdrop-filter:blur(6px); }
+  #info { top:14px; left:14px; min-width:230px; }
+  #info h1 { font-size:15px; margin:0 0 8px; letter-spacing:.3px; }
+  .row { display:flex; align-items:center; gap:8px; padding:5px 6px; border-radius:8px; cursor:pointer; }
+  .row:hover { background:rgba(255,255,255,.06); }
+  .row.sel { background:rgba(255,204,51,.12); }
+  .dot { width:9px; height:9px; border-radius:50%; flex:none; }
+  .name { font-weight:600; }
+  .meta { color:var(--muted); font-size:12px; }
+  #empty { color:var(--muted); font-size:13px; }
+  #controls { right:14px; bottom:14px; display:flex; gap:6px; padding:8px; }
+  button { background:#2a2e3b; color:var(--text); border:1px solid rgba(255,255,255,.1); border-radius:8px; padding:6px 11px; font:inherit; cursor:pointer; }
+  button:hover { background:#353a4a; }
+  button.on { border-color:var(--accent); color:var(--accent); }
+  #banner { top:14px; right:14px; font-size:12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<canvas id="map"></canvas>
+
+<div id="info" class="panel">
+  <h1>FlatMMO Live Map</h1>
+  <div id="list"><div id="empty">Connecting…</div></div>
+</div>
+
+<div id="banner" class="panel" hidden></div>
+
+<div id="controls" class="panel">
+  <button id="zoomOut" title="Zoom out">−</button>
+  <button id="zoomIn" title="Zoom in">+</button>
+  <button id="follow" class="on" title="Keep the camera on the selected player">Follow</button>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

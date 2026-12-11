@@ -1,0 +1,11 @@
+{
+  "rules": {
+    "players": {
+      ".read": true,
+      "$player": {
+        ".write": "auth != null && auth.uid === 'PASTE_YOUR_UID_HERE'",
+        ".validate": "newData.hasChildren(['t']) || !newData.exists()"
+      }
+    }
+  }
+}
