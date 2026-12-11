@@ -38,7 +38,8 @@ The **Live map** pill sits in the bottom-left corner, next to the Art button:
 
 ## Features
 
-- **World view**: the overworld maps (`mXXXX_YYYY`) are stitched into one zoomable world. Use **map** to zoom to the selected player's map, **world** to see everything, and drag or pinch to move around.
+- **World view**: the outdoor maps (`mXXXX_YYYY`) are stitched together. A higher map y number is further north. Use **map** to zoom to the selected player's map, **world** to see their whole region, and drag or pinch to move around.
+- **Regions**: the game has separate areas with gaps between them (Mainland, Jungle & volcano, Frostvale). Use the dropdown to jump between them. If a player walks onto a map that isn't listed in `config.js`, it appears automatically, either joining a nearby region or becoming a new one. You can name regions in `regionNames`.
 - **Inside buildings**: players indoors get their own view, and show as a hollow marker on the overworld.
 - **Area names** come from the game's town label. **Activity** (walking, fishing, fighting…), HP and total level appear in the list.
 - **Planned route**: a dashed line to where someone is walking, ending in ✕.
