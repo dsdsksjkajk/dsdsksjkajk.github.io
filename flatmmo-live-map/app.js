@@ -423,9 +423,10 @@ function frame() {
     for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayer(p, false, now, sprites);
     if (sel && sel.space === viewSpace) drawPlayer(sel, true, now, sprites);
     if (sprites) drawObjects(scene, 'upper');
-    for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayerLabel(p, false, sprites);
-    if (sel && sel.space === viewSpace) drawPlayerLabel(sel, true, sprites);
-    if (sprites) drawLiveLabels(scene);
+    const tags = [];
+    for (const [key, p] of players) if (p.space === viewSpace) { const t = playerTag(p, key === selected, sprites, key); if (t) tags.push(t); }
+    if (sprites) tags.push(...nearbyTags(scene));
+    drawTags(tags);
 
     if (errorText && players.size) banner(errorText);
     else if (!isArea(viewSpace) && missing) banner(`No map picture for “${viewSpace}”, showing a grid instead.`);
@@ -558,18 +559,30 @@ function drawRoute(p) {
     ctx.restore();
 }
 
-function label(text, sub, x, y, isSel) {
-    ctx.font = '600 13px Inter, system-ui, sans-serif';
-    const tw = ctx.measureText(text).width;
-    ctx.font = '500 11px Inter, system-ui, sans-serif';
-    const sw = sub ? ctx.measureText(sub).width + 8 : 0;
-    const w = tw + sw + 14, lx = x - w / 2, ly = y - 21;
-    ctx.fillStyle = 'rgba(14,16,19,.86)';
-    roundRect(lx, ly, w, 21, 999); ctx.fill();
-    ctx.strokeStyle = isSel ? 'rgba(232,163,61,.6)' : '#2A2E35'; ctx.lineWidth = 1; ctx.stroke();
+const TAG_FONT = small => small ? '600 11px Inter, system-ui, sans-serif' : '600 13px Inter, system-ui, sans-serif';
+const SUB_FONT = '500 11px Inter, system-ui, sans-serif';
+function tagWidth(text, sub, small, more) {
+    ctx.font = TAG_FONT(small); let w = ctx.measureText(text).width + 14;
+    ctx.font = SUB_FONT;
+    if (sub) w += ctx.measureText(sub).width + 8;
+    if (more) w += ctx.measureText('+' + more).width + 14;
+    return w;
+}
+// a name pill; "more" adds a "+N" chip when other names are folded into it
+function label(text, sub, x, y, isSel, more = 0, small = false) {
+    const h = small ? 18 : 21, w = tagWidth(text, sub, small, more), lx = x - w / 2, ly = y - h;
+    ctx.fillStyle = small ? 'rgba(14,16,19,.72)' : 'rgba(14,16,19,.86)';
+    roundRect(lx, ly, w, h, 999); ctx.fill();
+    ctx.strokeStyle = isSel ? 'rgba(232,163,61,.6)' : more ? 'rgba(232,163,61,.35)' : '#2A2E35'; ctx.lineWidth = 1; ctx.stroke();
     ctx.textBaseline = 'middle';
-    ctx.font = '600 13px Inter, system-ui, sans-serif'; ctx.fillStyle = '#ECE9E4'; ctx.fillText(text, lx + 7, ly + 11);
-    if (sub) { ctx.font = '500 11px Inter, system-ui, sans-serif'; ctx.fillStyle = '#8B8F98'; ctx.fillText(sub, lx + 7 + tw + 8, ly + 11); }
+    ctx.font = TAG_FONT(small); ctx.fillStyle = small ? '#C9CDD6' : '#ECE9E4'; ctx.fillText(text, lx + 7, ly + h / 2 + .5);
+    let cx = lx + 7 + ctx.measureText(text).width;
+    if (sub) { ctx.font = SUB_FONT; ctx.fillStyle = '#8B8F98'; ctx.fillText(sub, cx + 8, ly + h / 2 + .5); cx += 8 + ctx.measureText(sub).width; }
+    if (more) {
+        ctx.font = SUB_FONT; const bw = ctx.measureText('+' + more).width + 10;
+        ctx.fillStyle = 'rgba(232,163,61,.18)'; roundRect(cx + 5, ly + 3, bw, h - 6, 999); ctx.fill();
+        ctx.fillStyle = ACCENT; ctx.fillText('+' + more, cx + 10, ly + h / 2 + .5);
+    }
 }
 
 function drawPlayer(p, isSel, now, sprites) {
@@ -603,13 +616,13 @@ function drawPlayer(p, isSel, now, sprites) {
     ctx.fillStyle = color; ctx.strokeStyle = BG; ctx.lineWidth = 2.5;
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 }
-function drawPlayerLabel(p, isSel, sprites) {
+function playerTag(p, isSel, sprites, key) {
     const on = isOnline(p.data);
-    if (!(cam.zoom >= 4 || isSel)) return;
+    if (!(cam.zoom >= 4 || isSel)) return null;
     const hasSprite = sprites && lookByName.get(keyFor(p.data.name));
     const [x, y] = toScreen(p.disp.x + .5, p.disp.y + .5);
     const top = hasSprite ? toScreen(0, p.disp.y - 1.05)[1] : y - Math.max(5, Math.min(18, cam.zoom * 0.26)) - 6;
-    label(p.data.name, on ? activity(p.data.act) : 'offline', x, top, isSel);
+    return { kind: 'player', key, x, y: top, text: p.data.name, sub: on ? activity(p.data.act) : 'offline', sel: isSel, prio: isSel ? 3 : on ? 2 : 1 };
 }
 
 // a mirrored copy of an image in the same rectangle, like the game does for things facing left
@@ -683,17 +696,62 @@ function drawLive(scene) {
     }
 }
 // names of nearby players (not NPCs, the game doesn't show those either unless you hover)
-function drawLiveLabels(scene) {
-    if (cam.zoom < 10) return;
-    ctx.font = '600 11px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    for (const { kind, e, st } of liveEnts(scene)) {
-        if (kind !== 'player') continue;
-        const [x, y] = toScreen(st.disp.x + .5, st.disp.y - 1.0);
-        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(14,16,19,.85)'; ctx.strokeText(e.name, x, y);
-        ctx.fillStyle = '#C9CDD6'; ctx.fillText(e.name, x, y);
-    }
-    ctx.textAlign = 'left';
+function nearbyTags(scene) {
+    if (cam.zoom < 10) return [];
+    return liveEnts(scene).filter(it => it.kind === 'player').map(({ e, st }) => {
+        const [x, y] = toScreen(st.disp.x + .5, st.disp.y - 0.95);
+        return { kind: 'nearby', x, y, text: e.name, sub: '', small: true, prio: 0 };
+    });
 }
+
+// ---------- Crowded spots: fold overlapping name tags into "name +N" ----------
+let tagHits = [];   // what's on screen, for clicks: [{ x0, y0, x1, y1, members }]
+function drawTags(tags) {
+    const placed = [];
+    tags.sort((a, b) => b.prio - a.prio || a.y - b.y);
+    for (const t of tags) {
+        const w = tagWidth(t.text, t.sub, t.small, 0), h = t.small ? 18 : 21;
+        const r = { x0: t.x - w / 2 - 2, x1: t.x + w / 2 + 2, y0: t.y - h - 2, y1: t.y + 2 };
+        const hit = t.sel ? null : placed.find(q => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0);
+        if (hit) { hit.members.push(t); continue; }
+        placed.push({ ...r, t, members: [t] });
+    }
+    for (const q of placed) {
+        const more = q.members.length - 1;
+        label(q.t.text, more ? '' : q.t.sub, q.t.x, q.t.y, q.t.sel, more, q.t.small && !more);
+        const w = tagWidth(q.t.text, more ? '' : q.t.sub, q.t.small && !more, more);
+        q.x0 = q.t.x - w / 2; q.x1 = q.t.x + w / 2;   // clickable area matches what's drawn
+    }
+    tagHits = placed;
+}
+
+const crowd = document.getElementById('crowd');
+function closeCrowd() { crowd.hidden = true; }
+function openCrowd(hit, x, y) {
+    crowd.innerHTML = `<div class="crowd-h">${hit.members.length} here</div>`;
+    const list = [...hit.members].sort((a, b) => b.prio - a.prio || a.text.localeCompare(b.text));
+    for (const m of list) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.innerHTML = `<span>${esc(m.text)}</span><span class="crowd-s">${esc(m.kind === 'nearby' ? 'nearby' : m.sub || '')}</span>`;
+        if (m.kind === 'player') b.onclick = () => { select(m.key); closeCrowd(); };
+        else b.disabled = true;
+        crowd.appendChild(b);
+    }
+    crowd.hidden = false;
+    const r = crowd.getBoundingClientRect();
+    crowd.style.left = Math.max(8, Math.min(W - r.width - 8, x - r.width / 2)) + 'px';
+    crowd.style.top = Math.max(8, Math.min(H - r.height - 8, y + 12)) + 'px';
+}
+const tagAt = (x, y) => tagHits.find(q => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1);
+function tapAt(x, y) {
+    const hit = tagAt(x, y);
+    if (!hit) return closeCrowd();
+    if (hit.members.length > 1) return openCrowd(hit, x, y);
+    closeCrowd();
+    if (hit.t.kind === 'player') select(hit.t.key);   // clicking a name follows that player
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeCrowd(); });
 
 function whereInside(map) {
     const place = PLACES.find(q => q.map === map);
@@ -774,6 +832,7 @@ canvas.addEventListener('wheel', e => { e.preventDefault(); setZoom(cam.zoom * (
 const pointers = new Map();
 let drag = null, pinch = null;
 canvas.addEventListener('pointerdown', e => {
+    if (!crowd.hidden && !tagAt(e.clientX, e.clientY)) closeCrowd();
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 1) { drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false }; canvas.classList.add('dragging'); }
@@ -788,17 +847,28 @@ canvas.addEventListener('pointermove', e => {
         return;
     }
     if (!drag) return;
+    if (drag.moved) closeCrowd();
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) > 4) { drag.moved = true; stopFollow(); drag.cx = cam.x; drag.cy = cam.y; drag.x = e.clientX; drag.y = e.clientY; return; }
     if (drag.moved) { cam.x = drag.cx - dx / cam.zoom; cam.y = drag.cy - dy / cam.zoom; }
 });
+canvas.addEventListener('pointermove', e => { if (!pointers.size) canvas.style.cursor = tagAt(e.clientX, e.clientY) ? 'pointer' : ''; });
 const endPointer = e => {
+    if (e.type === 'pointerup' && drag && !drag.moved && !pinch && pointers.size === 1) tapAt(e.clientX, e.clientY);
     pointers.delete(e.pointerId);
     if (pointers.size < 2) pinch = null;
     if (!pointers.size) { drag = null; canvas.classList.remove('dragging'); }
 };
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
+
+// a map someone has been to: put it on the surface or its layer for good (no player needs to be there)
+function learnMap(map, area) {
+    if (!map) return;
+    if (area && area !== 'None' && area !== 'n/a') areaByMap.set(map, area);
+    if (gridOffset(map)) { addGridMaps([map]); return; }
+    if (layerOf(map) && parentMap(map)) { if (!knownUnder.has(map)) { knownUnder.add(map); getMapImage(map); } }
+}
 
 // ---------- Data sources ----------
 let fb = null, heatStarted = false;
@@ -819,7 +889,9 @@ async function startFirebase() {
     d.onChildRemoved(recent, s => players.delete(s.key), onErr);
     // sprites
     d.onValue(d.ref(db, 'looks'), s => { lookByName.clear(); for (const [k, v] of Object.entries(s.val() || {})) lookByName.set(k, String(v)); });
-    d.onValue(d.ref(db, 'world/objects'), s => { objectsByMap.clear(); for (const [k, v] of Object.entries(s.val() || {})) objectsByMap.set(k, parseObjects(v)); });
+    d.onValue(d.ref(db, 'world/objects'), s => { objectsByMap.clear(); for (const [k, v] of Object.entries(s.val() || {})) { objectsByMap.set(k, parseObjects(v)); learnMap(k); } });
+    // self-learning: every map anyone with the script has visited, with its area name
+    d.onValue(d.ref(db, 'world/maps'), s => { for (const [k, v] of Object.entries(s.val() || {})) learnMap(k, v && v.area); });
     d.onValue(d.ref(db, 'world/live'), s => { for (const [k, v] of Object.entries(s.val() || {})) parseLive(k, v || {}); });
     if (showHeat) startHeat();
 }
@@ -868,7 +940,10 @@ function startDemo() {
     upsert('demo6', { name: 'demon_slayer', map: 'm1000_1000_hell2', x: 9, y: 8, tx: 9, ty: 8, online: true, t: Date.now(), area: 'Hell (Level 2)', act: 'attack', hp: 70, mhp: 89, lvl: 999 });
     upsert('demo7', { name: 'sneaky_pete', map: 'm1008_1003_thieves_hideout', x: 11, y: 7, tx: 11, ty: 7, online: true, t: Date.now(), area: 'Thieves Hideout', act: 'stand', lvl: 640 });
     upsert('demo8', { name: 'iron_miner', map: 'm1002_1000_inside1', x: 6, y: 5, tx: 6, ty: 5, online: true, t: Date.now(), area: 'Town: Everbrook', act: 'mining', lvl: 820 });
-    setInterval(() => { for (const k of ['demo2', 'demo3', 'demo4', 'demo5', 'demo6', 'demo7', 'demo8']) { const p = players.get(k); if (p) p.data.t = Date.now(); } }, 1000);
+    // a crowd at the Riverside bank, to show how overlapping names fold together
+    const crowdNames = ['bank_stander', 'tradez', 'noob_fisher', 'xXslayerXx', 'mia', 'grandpa_joe'];
+    crowdNames.forEach((n, i) => upsert('crowd' + i, { name: n, map: 'm1001_1000', x: 12 + (i % 3) * 0.3, y: 6 + Math.floor(i / 3) * 0.3, tx: 12, ty: 6, online: true, t: Date.now(), area: 'Riverside', act: i % 2 ? 'stand' : 'fishing', lvl: 100 + i * 37 }));
+    setInterval(() => { for (const k of ['demo2', 'demo3', 'demo4', 'demo5', 'demo6', 'demo7', 'demo8', ...crowdNames.map((_, i) => 'crowd' + i)]) { const p = players.get(k); if (p) p.data.t = Date.now(); } }, 1000);
 }
 function demoHeat() {
     heatData = {};

@@ -66,6 +66,14 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   font:500 13px/1 'JetBrains Mono',monospace;cursor:pointer;max-width:210px}
 #controls select:hover{border-color:var(--accent)}
 
+#crowd{position:fixed;z-index:5;min-width:180px;max-width:260px;max-height:46vh;overflow:auto;padding:6px;
+  background:rgba(23,26,31,.97);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+#crowd .crowd-h{font:500 12px/1 'JetBrains Mono',monospace;color:var(--muted);padding:6px 8px 8px}
+#crowd button{display:flex;justify-content:space-between;gap:10px;width:100%;background:none;border:0;border-radius:8px;
+  padding:6px 8px;cursor:pointer;font:600 13px/1.3 Inter,sans-serif;color:var(--text);text-align:left}
+#crowd button:hover:not(:disabled){background:rgba(232,163,61,.12);color:var(--accent)}
+#crowd button:disabled{cursor:default;color:#C9CDD6;font-weight:500}
+#crowd .crowd-s{color:var(--muted);font:500 11px/1.3 'JetBrains Mono',monospace;white-space:nowrap}
 #banner{top:calc(14px + env(safe-area-inset-top,0px));right:14px;padding:8px 12px;font-size:12px;color:var(--muted);max-width:calc(100vw - 340px)}
 
 @media (max-width:640px){
@@ -96,6 +104,7 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
 </div>
 
 <div id="banner" class="panel" hidden></div>
+<div id="crowd" hidden></div>
 
 <div id="controls" class="panel">
   <button id="zoomOut" type="button" aria-label="Zoom out">−</button>
@@ -107,7 +116,7 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <button id="follow" type="button" class="on" title="Keep the camera on the selected player">follow</button>
 </div>
 
-<script src="config.js?v=13"></script>
-<script type="module" src="app.js?v=13"></script>
+<script src="config.js?v=15"></script>
+<script type="module" src="app.js?v=15"></script>
 </body>
 </html>

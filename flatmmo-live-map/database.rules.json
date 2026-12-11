@@ -104,6 +104,21 @@
             ".validate": false
           }
         }
+      },
+      "maps": {
+        "$map": {
+          ".write": "auth != null",
+          ".validate": "newData.hasChildren(['t']) && newData.child('t').val() === now && $map.length <= 60 && $map.matches(/^m[0-9]+_[0-9]+(_[a-z0-9_]+)?$/)",
+          "t": {
+            ".validate": "newData.isNumber()"
+          },
+          "area": {
+            ".validate": "newData.isString() && newData.val().length <= 40"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
       }
     }
   }

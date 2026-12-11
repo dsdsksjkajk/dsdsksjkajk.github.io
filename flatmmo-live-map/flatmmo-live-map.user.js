@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.0.0
+// @version      4.1.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -197,6 +197,15 @@
             ].join('|')).join(';').slice(0, 30000);
         } catch (e) { return ''; }
     }
+    // Self-learning map: every map you visit is remembered on the website for everyone (world/maps).
+    const mapsNoted = new Set();
+    async function noteMap(s, token) {
+        const key = s.map + '|' + s.area;
+        if (mapsNoted.has(key)) return;
+        const r = await fetch(`${DB}/world/maps/${encodeURIComponent(keyFor(s.map))}.json?auth=${token}`,
+            { method: 'PUT', body: JSON.stringify({ t: { '.sv': 'timestamp' }, area: s.area || '' }) });
+        if (r.ok) mapsNoted.add(key);
+    }
     let sceneAt = 0, sceneLast = '', sceneInFlight = false, lookLast = '', objectsSent = {}, objectsAt = 0;
     async function shareScene(s) {
         if (sceneInFlight) return;
@@ -204,6 +213,7 @@
         try {
             const token = await A.getToken();
             const mapKey = encodeURIComponent(keyFor(s.map));
+            await noteMap(s, token);
             const look = lookOf(Globals.local_username);
             if (look && look !== lookLast) {
                 const r = await fetch(`${DB}/looks/${encodeURIComponent(keyFor(s.name))}.json?auth=${token}`, { method: 'PUT', body: JSON.stringify(look) });
