@@ -2,9 +2,20 @@
   "rules": {
     "players": {
       ".read": true,
-      "$player": {
-        ".write": "auth != null && auth.uid === 'PASTE_YOUR_UID_HERE'",
-        ".validate": "newData.hasChildren(['t']) || !newData.exists()"
+      ".indexOn": ["t"],
+      "$name": {
+        ".write": "auth != null && (!data.exists() || data.child('uid').val() === auth.uid || data.child('t').val() < now - 3600000)",
+        ".validate": "newData.hasChildren(['uid', 'name', 'map', 'x', 'y', 't']) && newData.child('uid').val() === auth.uid && newData.child('t').val() === now && $name.length <= 40",
+        "uid":    { ".validate": "newData.isString()" },
+        "name":   { ".validate": "newData.isString() && newData.val().length <= 40" },
+        "map":    { ".validate": "newData.isString() && newData.val().length <= 60" },
+        "x":      { ".validate": "newData.isNumber() && newData.val() > -1000 && newData.val() < 10000" },
+        "y":      { ".validate": "newData.isNumber() && newData.val() > -1000 && newData.val() < 10000" },
+        "tx":     { ".validate": "newData.isNumber()" },
+        "ty":     { ".validate": "newData.isNumber()" },
+        "online": { ".validate": "newData.isBoolean()" },
+        "t":      { ".validate": "newData.isNumber()" },
+        "$other": { ".validate": false }
       }
     }
   }

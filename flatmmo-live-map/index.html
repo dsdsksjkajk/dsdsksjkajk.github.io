@@ -2,47 +2,94 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FlatMMO Live Map</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FlatMMO live map · dsdsksjkajk</title>
+<meta name="description" content="Where players are in FlatMMO right now, moving live.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-  :root { --bg:#12141a; --panel:rgba(20,22,30,.88); --text:#e8eaf0; --muted:#8a90a2; --live:#3ddc84; --off:#ff5a5a; --accent:#ffcc33; }
-  * { box-sizing:border-box; }
-  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; overflow:hidden; }
-  canvas { display:block; width:100vw; height:100vh; cursor:grab; touch-action:none; }
-  canvas.dragging { cursor:grabbing; }
-  .panel { position:fixed; background:var(--panel); border:1px solid rgba(255,255,255,.08); border-radius:12px; padding:12px 14px; backdrop-filter:blur(6px); }
-  #info { top:14px; left:14px; min-width:230px; }
-  #info h1 { font-size:15px; margin:0 0 8px; letter-spacing:.3px; }
-  .row { display:flex; align-items:center; gap:8px; padding:5px 6px; border-radius:8px; cursor:pointer; }
-  .row:hover { background:rgba(255,255,255,.06); }
-  .row.sel { background:rgba(255,204,51,.12); }
-  .dot { width:9px; height:9px; border-radius:50%; flex:none; }
-  .name { font-weight:600; }
-  .meta { color:var(--muted); font-size:12px; }
-  #empty { color:var(--muted); font-size:13px; }
-  #controls { right:14px; bottom:14px; display:flex; gap:6px; padding:8px; }
-  button { background:#2a2e3b; color:var(--text); border:1px solid rgba(255,255,255,.1); border-radius:8px; padding:6px 11px; font:inherit; cursor:pointer; }
-  button:hover { background:#353a4a; }
-  button.on { border-color:var(--accent); color:var(--accent); }
-  #banner { top:14px; right:14px; font-size:12px; color:var(--muted); }
+:root{
+  --bg:#0E1013; --panel:#171A1F; --panel2:#1D2127; --line:#2A2E35;
+  --text:#ECE9E4; --muted:#8B8F98; --accent:#E8A33D; --bad:#FF7B7B; --good:#7CD992;
+  color-scheme: dark;
+}
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);
+  font:400 15px/1.5 'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+canvas{display:block;width:100vw;height:100vh;cursor:grab;touch-action:none}
+canvas.dragging{cursor:grabbing}
+
+.panel{position:fixed;z-index:2;background:rgba(23,26,31,.92);border:1px solid var(--line);border-radius:14px;
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+
+#info{top:calc(14px + env(safe-area-inset-top,0px));left:14px;width:300px;max-width:calc(100vw - 28px);padding:16px 16px 12px}
+.back{font:500 13px/1 'JetBrains Mono',ui-monospace,Menlo,monospace;color:var(--muted);text-decoration:none}
+.back:hover{color:var(--accent)}
+.prompt{font:500 13px/1 'JetBrains Mono',ui-monospace,Menlo,monospace;color:var(--accent);margin:16px 0 8px}
+.prompt::before{content:"$ ";opacity:.6}
+h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospace;letter-spacing:-.01em}
+.lede{margin:0 0 12px;color:var(--muted);font-size:13px}
+
+#list{border-top:1px solid var(--line);max-height:42vh;overflow:auto}
+.row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;
+  border-bottom:1px solid var(--line);padding:9px 4px;cursor:pointer;transition:padding-left .15s ease}
+.row:hover{padding-left:8px}
+.row.sel .name{color:var(--accent)}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+.name{font-weight:600;font-size:14px}
+.meta{display:block;color:var(--muted);font-size:12px;font-family:'JetBrains Mono',ui-monospace,monospace}
+.empty{color:var(--muted);font-size:13px;padding:10px 4px;border-bottom:1px solid var(--line)}
+
+.foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--muted)}
+.foot a{color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:5px 10px;font:500 12px/1 'JetBrains Mono',monospace;white-space:nowrap}
+.foot a:hover{color:var(--accent);border-color:var(--accent)}
+
+#controls{right:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;gap:6px;padding:6px}
+#controls button{background:transparent;border:1px solid var(--line);border-radius:999px;padding:6px 13px;cursor:pointer;
+  font:500 13px/1 'JetBrains Mono',monospace;color:var(--muted)}
+#controls button:hover{color:var(--accent);border-color:var(--accent)}
+#controls button.on{color:var(--accent);border-color:var(--accent)}
+
+#banner{top:calc(14px + env(safe-area-inset-top,0px));right:14px;padding:8px 12px;font-size:12px;color:var(--muted);max-width:calc(100vw - 340px)}
+
+@media (max-width:640px){
+  #info{width:auto;right:14px}
+  #list{max-height:26vh}
+  #banner{top:auto;bottom:calc(64px + env(safe-area-inset-bottom,0px));left:14px;right:14px;max-width:none}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
-<canvas id="map"></canvas>
+<canvas id="map" aria-label="Live map"></canvas>
 
 <div id="info" class="panel">
-  <h1>FlatMMO Live Map</h1>
-  <div id="list"><div id="empty">Connecting…</div></div>
+  <a class="back" href="../">&larr; dsdsksjkajk</a>
+  <p class="prompt">tail -f ./position</p>
+  <h1>FlatMMO live map</h1>
+  <p class="lede">Where players are right now, moving live.</p>
+  <div id="list"><div class="empty">Connecting…</div></div>
+  <div class="foot">
+    <span>Share yours too:</span>
+    <a href="flatmmo-live-map.user.js" title="Opens in Tampermonkey">Install userscript</a>
+  </div>
 </div>
 
 <div id="banner" class="panel" hidden></div>
 
 <div id="controls" class="panel">
-  <button id="zoomOut" title="Zoom out">−</button>
-  <button id="zoomIn" title="Zoom in">+</button>
-  <button id="follow" class="on" title="Keep the camera on the selected player">Follow</button>
+  <button id="zoomOut" type="button" aria-label="Zoom out">−</button>
+  <button id="zoomIn" type="button" aria-label="Zoom in">+</button>
+  <button id="follow" type="button" class="on" title="Keep the camera on the selected player">follow</button>
 </div>
 
-<script type="module" src="app.js"></script>
+<script src="config.js?v=1"></script>
+<script type="module" src="app.js?v=1"></script>
 </body>
 </html>

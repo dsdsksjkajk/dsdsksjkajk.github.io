@@ -1,0 +1,55 @@
+# FlatMMO live map: setup
+
+A public live map of where players are in FlatMMO. It doesn't use accounts. Anyone who installs the userscript appears on the map, and anyone with the link can watch.
+
+```
+FlatMMO tab ──(userscript, up to 5/s)──▶ Firebase Realtime Database ──(push)──▶ this page
+```
+
+Expected delay is about 0.2–0.5 s.
+
+## 1. Firebase (once, about 5 minutes)
+
+1. Go to <https://console.firebase.google.com> and choose **Add project**. Analytics is not needed.
+2. **Build → Realtime Database → Create database**. Pick **europe-west1 (Belgium)** and start in **locked mode**.
+3. **Realtime Database → Rules**: paste all of `database.rules.json`, then **Publish**.
+4. **Build → Authentication → Get started → Sign-in method → Anonymous**, then **Enable**.
+   Players never see this. Each browser gets an invisible random ID, so nobody can move someone else's dot.
+5. **Project settings (gear) → Your apps → Web (`</>`)**: register an app, then copy `apiKey`, `authDomain`, `databaseURL` and `projectId`.
+
+## 2. Fill in the config (twice)
+
+- `config.js`: all four values.
+- `flatmmo-live-map.user.js`: `API_KEY` and `DB_URL` at the top. These are the same `apiKey` and `databaseURL`.
+
+All of these are meant to be public. The rules decide who can write what.
+
+## 3. Upload
+
+Upload the `flatmmo-live-map/` folder to the repo. The hub's `index.html` links to it.
+
+## 4. Play
+
+Open <https://dsdsksjkajk.github.io/flatmmo-live-map/flatmmo-live-map.user.js> and Tampermonkey will offer to install it. Then open FlatMMO.
+
+The **Live map** pill sits in the bottom-left corner, next to the Art button:
+- 🟢 **Live**: your dot is on the map.
+- Click the pill to **Hide me / Show me** or open the map.
+
+## What the rules allow
+
+- Anyone can read the map.
+- A browser "claims" a player name the first time it sends it. Other browsers can't overwrite that name until it has had no updates for an hour. Playing from a new browser therefore means waiting an hour, or deleting the old entry in the Firebase console.
+- Timestamps come from the server, only known fields are accepted, and coordinates must be sensible numbers.
+
+## Free plan limits (Spark)
+
+- **100 connections at once.** Every open map tab and every game tab sharing a dot counts as one. Beyond that, new connections are refused until someone leaves.
+- **About 10 GB downloaded a month.** Each update is a few hundred bytes per viewer, which is roughly 20–40 million updates a month.
+- You can't be charged on the free plan. If you hit a limit, it stops working until the next month.
+
+## Troubleshooting
+
+- The pill says "That name is being used by another browser": see the name-claiming rule above.
+- If the dot stops updating after a game update, type `dsLiveMap.state()` in the game's console to see what the script reads.
+- Add `?demo` to the map URL to see it with made-up players.
