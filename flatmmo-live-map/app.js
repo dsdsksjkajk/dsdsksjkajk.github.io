@@ -5,7 +5,7 @@ const MAP_BASE = C.mapImageBase || 'https://flatmmo.com/images/maps/';
 const PX_PER_TILE = C.imagePxPerTile || 64;
 const OFFLINE_S = C.offlineAfterSeconds || 45;
 const HIDE_MIN = C.hideAfterMinutes || 60;
-const WORLD = Object.assign({ origin: [1000, 1000], mapW: 24, mapH: 14, maps: [] }, C.world || {});
+const WORLD = Object.assign({ origin: [1000, 1000], yUp: true, mapW: 24, mapH: 14, maps: [] }, C.world || {});
 const TRAIL_MAX = 400;
 
 const ACCENT = '#E8A33D', OTHER = '#6FB7E8', OFF = '#8B8F98', BG = '#0E1013';
@@ -22,7 +22,8 @@ const PARENT_RE = /^(m\d{4}_\d{4})_/;
 function gridOffset(map) {
     const m = GRID_RE.exec(map || '');
     if (!m) return null;
-    return { x: (+m[1] - WORLD.origin[0]) * WORLD.mapW, y: (+m[2] - WORLD.origin[1]) * WORLD.mapH };
+    const row = WORLD.yUp ? WORLD.origin[1] - +m[2] : +m[2] - WORLD.origin[1];   // higher y number = further north
+    return { x: (+m[1] - WORLD.origin[0]) * WORLD.mapW, y: row * WORLD.mapH };
 }
 function spaceOf(map) { return gridOffset(map) ? 'world' : (map || '?'); }
 function toSpace(map, x, y) { const o = gridOffset(map); return o ? { x: o.x + x, y: o.y + y } : { x, y }; }
@@ -544,11 +545,12 @@ function startHeat() {
 function startDemo() {
     const areas = { m1000_1000: 'Starter Meadow', m1001_1000: 'Riverside', m1001_1001: 'Riverside', m1002_1000: 'Old Farm', m1002_1001: 'Old Farm' };
     // walker crosses from one map into the next, so you can see the world view in action
-    const path = [[4, 8], [20, 8], [20, 5], [30, 5], [30, 11], [40, 11], [40, 20], [26, 20], [26, 8], [4, 8]];
+    const path = [[4, 8], [20, 8], [20, 5], [30, 5], [30, 11], [40, 11], [40, -6], [26, -6], [26, 8], [4, 8]];
     let seg = 0, t = 0;
     const local = (wx, wy) => {
         const gx = Math.floor(wx / WORLD.mapW), gy = Math.floor(wy / WORLD.mapH);
-        return { map: `m${WORLD.origin[0] + gx}_${WORLD.origin[1] + gy}`, x: wx - gx * WORLD.mapW, y: wy - gy * WORLD.mapH };
+        const my = WORLD.yUp ? WORLD.origin[1] - gy : WORLD.origin[1] + gy;
+        return { map: `m${WORLD.origin[0] + gx}_${my}`, x: wx - gx * WORLD.mapW, y: wy - gy * WORLD.mapH };
     };
     upsert('demo', { name: 'demo_player', map: 'm1000_1000', x: 4, y: 8, tx: 4, ty: 8, online: true, t: Date.now(), area: areas.m1000_1000, act: 'walk', hp: 23, mhp: 30, lvl: 142 });
     setInterval(() => {
