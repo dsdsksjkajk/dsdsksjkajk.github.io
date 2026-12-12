@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.16.1
+// @version      4.16.2
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -16,10 +16,19 @@
     if (window.__dsLiveMap) return;
     window.__dsLiveMap = true;
 
+    /* FlatMMO defines its own `class Map` (for game maps), which hides JavaScript's built-in Map inside the game page:
+       `new Map()` there makes a game map, not a lookup table. Use the browser's real one everywhere in this script. */
+    const Map = (() => {
+        const ok = M => M && M.prototype && typeof M.prototype.get === 'function' && typeof M.prototype.set === 'function';
+        if (ok(globalThis.Map)) return globalThis.Map;   // a `class` declaration doesn't replace window.Map
+        try { const f = document.createElement('iframe'); f.style.display = 'none'; document.documentElement.appendChild(f); const M = f.contentWindow.Map; f.remove(); if (ok(M)) return M; } catch (e) { /* fall through */ }
+        return globalThis.Map;
+    })();
+
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.16.1';
+    const VERSION = '4.16.2';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 

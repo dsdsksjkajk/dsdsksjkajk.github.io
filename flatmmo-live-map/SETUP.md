@@ -175,6 +175,10 @@ Point at a character or a door on the map (on phones: tap it) to see a small car
 - **NPCs:** their shown name, an HP bar, and whether they're **aggressive**, **in combat** or **shiny**. Script 4.8.0 sends these; older scripts only give the name.
 - **doors:** where they lead.
 
+## Note for anyone editing the script
+
+FlatMMO defines its own global `class Map` (for game maps), which hides JavaScript's built-in `Map` inside the game page. The script starts with `const Map = …` to get the browser's real one back. Without that, every `new Map()` makes a game map, and features fail silently: from 4.11.0 to 4.16.1 that stopped buildings and objects saving, along with respawn timers, background-tab positions and the mini-map's doors. Don't remove that line. Test pages should include a dummy `class Map {}` so this kind of clash gets caught.
+
 ## Positions in background tabs
 
 FlatMMO only moves characters on screen while it's drawing (2 px a frame walking, 4 px running), and browsers stop drawing in background tabs. Since 4.14.0, when the game tab is hidden, the script works out where you and nearby players are from the server's tile and the walking path, at the game's own walking and running speeds, so the map keeps moving smoothly. Very long stays in a background tab can still slow updates down (browsers throttle timers there).
