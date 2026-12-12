@@ -54,6 +54,7 @@ function start() {
     $('clearSight').onclick = () => sure('Delete every sighting?') && set('world/sightings', null, 'Sightings cleared');
     $('clearRes').onclick = () => sure('Delete every respawn timer?') && set('world/respawn', null, 'Respawn timers cleared');
     $('clearDoors').onclick = () => sure('Delete every door players taught the map? (They come back as people walk through doors again.)') && set('world/links', null, 'Doors cleared');
+    $('clearMobs').onclick = () => sure('Delete every remembered mob and NPC? (They come back as players walk around.)') && set('world/mobs', null, 'Mobs cleared');
     $('clearLive').onclick = () => sure('Delete every live scene? (They come back as players move.)') && set('world/live', null, 'Live scenes cleared');
 
     function rows(id, nId, head, items, row) {

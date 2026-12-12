@@ -264,3 +264,7 @@ Each viewer only downloads NPCs, nearby players and map objects for the maps on 
 - The pill says "That name is being used by another browser": use a transfer code from the old browser, or wait an hour.
 - If the dot stops updating after a game update, type `dsLiveMap.state()` in the game's console to see what the script reads.
 - Add `?demo` to the map URL to see it with made-up players.
+
+## Mobs and NPCs
+
+Every script remembers which mobs and NPCs live on each map it visits: name, shown name, max hp, whether it's aggressive, and up to 10 spots where it stands (a tile or more apart), merged with what was already saved, at most every 30 seconds per map (`world/mobs/<map>`, rate limit `throttle/<uid>/mobs` ≥ 5 s, strict format check in the rules). On the website they're drawn faded where nobody with the script is right now (live ones take over when someone is there), with a hover card ("usually found here"); the **mobs** button turns them off. The search finds them by name, shown name, or words like **mob**, **monster**, **aggressive**, **npc**: results show the mob's picture, where it is, hp and how many spots, and picking one jumps there and makes the spots pulse. The admin page has **clear all mobs**. Needs script 4.17.0 and the new rules.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.16.2
+// @version      4.17.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -28,7 +28,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.16.2';
+    const VERSION = '4.17.0';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -308,6 +308,58 @@
         const r = await writeWithThrottle('maps', `world/maps/${keyFor(s.map)}`, { t: SV, area: s.area || '' });
         if (r.ok) { mapsNoted.add(key); if (!known) { mapped.places++; renderBox(); } }
     }
+    // Mobs and NPCs: which ones live on each map and where they stand, remembered for everyone (world/mobs/<map>), so the
+    // website can show them and find them by name even when nobody is there. Per type: name|shown name|max hp|flags|spots,
+    // flags a = aggressive, f = can be fought; up to 10 spots a tile or more apart. Merged with what's already saved.
+    const MOBS_EVERY_MS = 30000;
+    const mobMem = new Map();   // map -> { types: Map(name -> { label, mhp, flags:Set, spots:[[x,y]] }), state, sent, at }
+    function mobStr(types) {
+        const out = []; let len = 0;
+        for (const [name, t] of [...types].sort((p, q) => p[0].localeCompare(q[0]))) {
+            const rec = [name, t.label, Math.min(t.mhp, 999999), [...t.flags].sort().join(''), t.spots.map(([x, y]) => x + '.' + y).join(',')].join('|');
+            if (len + rec.length + 1 > 9500) break;
+            out.push(rec); len += rec.length + 1;
+        }
+        return out.join(';');
+    }
+    function addMob(types, name, label, mhp, flags, x, y) {
+        let t = types.get(name);
+        if (!t) { if (types.size >= 60) return; types.set(name, t = { label: '', mhp: 0, flags: new Set(), spots: [] }); }
+        if (label) t.label = label;
+        t.mhp = Math.max(t.mhp, mhp);
+        for (const f of flags) t.flags.add(f);
+        if (Number.isFinite(x) && Number.isFinite(y) && Math.abs(x) < 1000 && Math.abs(y) < 1000 && t.spots.length < 10
+            && !t.spots.some(([sx, sy]) => Math.abs(sx - x) <= 1 && Math.abs(sy - y) <= 1)) t.spots.push([x, y]);
+    }
+    async function noteMobs(s, token) {
+        let rec = mobMem.get(s.map);
+        if (!rec) { rec = { types: new Map(), state: 'new', sent: '', at: 0 }; mobMem.set(s.map, rec); }
+        if (rec.state === 'new') {   // what's already saved for this map, once
+            rec.state = 'loading';
+            try {
+                const old = await (await fetch(`${DB}/world/mobs/${encodeURIComponent(keyFor(s.map))}.json?auth=${token}`)).json();
+                for (const r of String(old || '').split(';').filter(Boolean)) {
+                    const [name, label, mhp, flags, spots] = r.split('|');
+                    for (const sp of String(spots || '').split(',').filter(Boolean)) { const [x, y] = sp.split('.').map(Number); addMob(rec.types, name, label, +mhp || 0, flags || '', x, y); }
+                }
+                rec.sent = mobStr(rec.types);
+            } catch (e) { /* start fresh */ }
+            rec.state = 'ready';
+        }
+        if (rec.state !== 'ready') return;
+        const ts = (typeof TILE_SIZE === 'number' && TILE_SIZE > 0) ? TILE_SIZE : 64;
+        for (const n of Object.values(g(() => npcs, {}) || {})) {
+            if (!n || n.is_hidden || !n.name) continue;
+            const name = String(n.name).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40); if (!name) continue;
+            const [label, , mhp] = npcInfo(n);
+            addMob(rec.types, name, label, mhp, (n.is_aggressive ? 'a' : '') + (mhp > 0 ? 'f' : ''), Math.round(n.client_x / ts), Math.round(n.client_y / ts));
+        }
+        const str = mobStr(rec.types);
+        if (!str || str === rec.sent || Date.now() - rec.at < MOBS_EVERY_MS) return;
+        rec.at = Date.now();
+        const r = await writeWithThrottle('mobs', `world/mobs/${keyFor(s.map)}`, str);
+        if (r.ok) rec.sent = str;
+    }
     let sceneAt = 0, sceneLast = '', sceneInFlight = false, lookLast = '', objectsSent = {}, objectsAt = 0;
     // When you go through a door, the game swaps the map name and the room's objects at slightly different moments.
     // So after a map change, wait until the objects have really switched over (or long enough that they must have).
@@ -333,6 +385,7 @@
                 const r = await writeWithThrottle('live', `world/live/${keyFor(s.map)}`, { t: SV, v: vcode(VERSION), npcs: sc.npcs, others: sc.others });
                 if (r.ok) sceneLast = key;
             }
+            await noteMobs(s, token).catch(() => {});
             const objs = objectsOf();
             if (objs !== objsLast) { objsLast = objs; objsSince = Date.now(); }
             // Busy towns resend their objects all the time (trees chopped, rocks mined…), so don't wait for a long quiet

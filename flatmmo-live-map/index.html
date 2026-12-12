@@ -73,6 +73,8 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
 .meta{display:block;color:var(--muted);font-size:12px;font-family:'JetBrains Mono',ui-monospace,monospace}
 .empty{color:var(--muted);font-size:13px;padding:10px 4px;border-bottom:1px solid var(--line)}
 .section{font:600 10px/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:12px 4px 6px;border-bottom:1px solid var(--line)}
+.mob-ic{width:22px;height:22px;object-fit:contain;object-position:center bottom;image-rendering:pixelated;flex:none;margin:-4px -4px -4px -6px}
+.act.bad{color:var(--bad)!important;border-color:rgba(224,96,90,.4)!important}
 .pin{width:8px;height:8px;border-radius:2px;flex:none;background:var(--accent);transform:rotate(45deg)}
 
 .foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--muted)}
@@ -234,7 +236,7 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <h1>FlatMMO live map</h1>
   <p class="lede">Where players are right now, moving live.</p>
   <div class="head"><span id="count"></span><span><button class="linkbtn" id="copyLink" type="button">copy link</button> · <button class="linkbtn" id="collapse" type="button">hide list</button></span></div>
-  <div class="search"><input id="search" type="search" placeholder="search players, banks, rocks…   /" autocomplete="off" spellcheck="false" aria-label="Search players and places"><span class="hits" id="hits"></span><button class="clear" id="searchClear" type="button" aria-label="Clear search" hidden>×</button></div>
+  <div class="search"><input id="search" type="search" placeholder="search players, mobs, banks, rocks…   /" autocomplete="off" spellcheck="false" aria-label="Search players and places"><span class="hits" id="hits"></span><button class="clear" id="searchClear" type="button" aria-label="Clear search" hidden>×</button></div>
   <div id="list"><div class="empty">Connecting…</div></div>
   <div class="foot">
     <span>Share yours too:</span>
@@ -290,6 +292,7 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <button id="fitMap" type="button" title="Zoom to the selected player's map">map</button>
   <button id="fitWorld" type="button" title="Show the whole overworld">world</button>
   <button id="trails" type="button" title="Trails: everyone (followed player highlighted), only the followed player, or none">trails · all</button>
+  <button id="mobsBtn" type="button" title="Show where mobs and NPCs are usually found (faded), even with nobody there">mobs</button>
   <button id="heat" type="button" title="Where players spend the most time today (everyone the scripts can see, not only script users)">heat</button>
   <button id="follow" type="button" class="on" title="Keep the camera on the selected player">follow</button>
   <button id="editBtn" type="button" hidden title="Edit the map (admins only)">edit</button>
@@ -297,7 +300,7 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <button id="alertsBtn" type="button" title="Alerts: friends coming online, players arriving at places">alerts</button>
 </div>
 
-<script src="config.js?v=50"></script>
-<script type="module" src="app.js?v=50"></script>
+<script src="config.js?v=52"></script>
+<script type="module" src="app.js?v=52"></script>
 </body>
 </html>

@@ -272,7 +272,7 @@ function parseLive(map, v) {
         st.seen = now; ents.set(k, st); e.k = k;
     }
     liveByMap.set(map, { t: (v.t || 0) - serverOffset, npcs: npcList, others });
-    for (const n of npcList) if (n.name) { if (!npcSeen.has(map)) npcSeen.set(map, new Map()); npcSeen.get(map).set(n.name, { x: n.x, y: n.y }); }
+    for (const n of npcList) if (n.name) { if (!npcSeen.has(map)) npcSeen.set(map, new Map()); npcSeen.get(map).set(n.name, { x: n.x, y: n.y, label: n.label, mhp: n.mhp, flags: (n.flags.includes('a') ? 'a' : '') + (n.mhp > 0 ? 'f' : '') }); }
 }
 let heatData = null;         // { mapKey: { name: "x,y x,y" } } for today
 let showHeat = false;
@@ -475,7 +475,7 @@ setInterval(renderList, 250);
 const searchEl = $('search'), searchClear = $('searchClear');
 let query = '', matches = [];
 let placeMatches = [];
-function setQuery(v) { query = v; searchEl.value = v; searchClear.hidden = !v; if (v) loadAllProps(); renderList(); }
+function setQuery(v) { query = v; searchEl.value = v; searchClear.hidden = !v; if (v) { loadAllProps(); loadMobs(); } renderList(); }
 searchEl.addEventListener('input', () => setQuery(searchEl.value));
 searchClear.onclick = () => { setQuery(''); searchEl.focus(); };
 searchEl.addEventListener('keydown', e => {
@@ -507,6 +507,27 @@ async function loadAllProps() {
         propsLoadedAt = Date.now(); placeIndexAt = 0;
     } catch (e) { /* try again next time */ } finally { propsLoading = false; }
 }
+// Mobs and NPCs players' scripts have seen on each map (world/mobs/<map> = "name|shown name|max hp|flags|x.y,x.y;…"),
+// drawn faded where nobody is around and found by the search. Downloaded on start and every 5 minutes (small).
+const mobsByMap = new Map();   // map -> [{ name, label, mhp, flags, pts: [{x, y}] }]
+let mobsLoadedAt = 0, mobsLoading = false;
+function parseMobs(str) {
+    return String(str || '').split(';').filter(Boolean).slice(0, 80).map(r => {
+        const [name, label, mhp, flags, spots] = r.split('|');
+        return { name, label: label || '', mhp: +mhp || 0, flags: flags || '', pts: String(spots || '').split(',').filter(Boolean).slice(0, 10).map(s => { const [x, y] = s.split('.').map(Number); return { x, y }; }).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y)) };
+    }).filter(m => /^[A-Za-z0-9_.-]{1,40}$/.test(m.name || '') && m.pts.length);
+}
+function setMobs(val) {
+    mobsByMap.clear();
+    for (const [k, v] of Object.entries(val || {})) if (v) mobsByMap.set(k, parseMobs(v));
+    mobsLoadedAt = Date.now(); placeIndexAt = 0;
+}
+async function loadMobs(force) {
+    if (!fb || mobsLoading || !force && Date.now() - mobsLoadedAt < 5 * 60000) return;
+    mobsLoading = true;
+    try { setMobs((await fb.get(fb.ref(fb.db, 'world/mobs'))).val()); } catch (e) { /* next time */ } finally { mobsLoading = false; }
+}
+setInterval(() => { if (!document.hidden) loadMobs(); }, 60000);
 const STATE_RE = /_(depleted|opened|closed|unlit|lit|empty|locked|full|stage_[a-z]+|left|right|\d+)$/;
 const SKIP_OBJ = /^(none|farming_none|window_ceiling|colored_window|plants)$/;
 const CATEGORIES = [   // extra words each kind of object can be found by
@@ -544,8 +565,18 @@ function buildPlaceIndex() {
         if (!e) { group.set(k, e = { kind: 'obj', name, tags: tagsFor(ob.f), map, pts: [] }); out.push(e); }
         e.pts.push({ x: ob.x, y: ob.y, f: ob.f });
     }
-    for (const [map, list] of npcSeen) for (const [name, p] of list)
-        out.push({ kind: 'npc', name: name.replace(/_/g, ' '), tags: 'npc monster', map, pts: [{ x: p.x, y: p.y, npc: true }] });
+    // mobs and NPCs: remembered ones (world/mobs), plus any seen live on this page that aren't remembered yet
+    const mobKey = new Set();
+    const addMob = (map, m) => {
+        const fight = m.flags.includes('f') || m.mhp > 0, agg = m.flags.includes('a');
+        mobKey.add(map + '|' + m.name);
+        out.push({ kind: 'npc', name: m.label || titleCase(m.name), raw: m.name, mhp: m.mhp, agg, fight,
+            tags: m.name.replace(/_/g, ' ') + ' npc' + (fight ? ' mob monster fight combat enemy' : ' person') + (agg ? ' aggressive' : ''),
+            map, pts: m.pts.map(p => ({ x: p.x, y: p.y, npc: true })) });
+    };
+    for (const [map, list] of mobsByMap) for (const m of list) addMob(map, m);
+    for (const [map, list] of npcSeen) for (const [name, p] of list) if (!mobKey.has(map + '|' + name))
+        addMob(map, { name, label: p.label || '', mhp: p.mhp || 0, flags: p.flags || '', pts: [{ x: Math.round(p.x), y: Math.round(p.y) }] });
     // areas: town / area names from the game, grouped; plus layers and named zones from the dropdown
     const areas = new Map();
     for (const [map, a] of areaByMap) { const n = a.replace(/^Town:\s*/i, ''); if (!areas.has(n)) areas.set(n, []); areas.get(n).push(map); }
@@ -570,14 +601,24 @@ function renderPlaces(places, words) {
         if (!propsLoadedAt && fb) { const m = document.createElement('div'); m.className = 'empty'; m.textContent = 'Loading places…'; listEl.appendChild(m); }
         return;
     }
-    const h = document.createElement('div'); h.className = 'section'; h.textContent = 'Places'; listEl.appendChild(h);
+    const mobs = places.filter(e => e.kind === 'npc'), rest = places.filter(e => e.kind !== 'npc');
+    const mobFirst = mobs.length && (!rest.length || /mob|monster|npc|aggress|enemy|fight/.test(words.join(' ')) || mobs[0] === places[0]);
+    for (const [title, list] of mobFirst ? [['Mobs & NPCs', mobs], ['Places', rest]] : [['Places', rest], ['Mobs & NPCs', mobs]]) {
+        if (!list.length) continue;
+        const h = document.createElement('div'); h.className = 'section'; h.textContent = title; listEl.appendChild(h);
+        renderPlaceRows(list);
+    }
+}
+function renderPlaceRows(places) {
     for (const e of places) {
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'row place';
-        const kind = e.kind === 'npc' ? 'npc' : e.kind === 'obj' ? (e.pts.length > 1 ? '×' + e.pts.length : '') : 'area';
+        const kind = e.kind === 'npc' ? (e.agg ? 'aggressive' : e.fight ? 'mob' : 'npc') : e.kind === 'obj' ? (e.pts.length > 1 ? '×' + e.pts.length : '') : 'area';
         let where = e.kind === 'space' ? 'whole area' : e.kind === 'area' ? `${e.maps.length} map${e.maps.length > 1 ? 's' : ''}` : placeLabel(e.map);
+        if (e.kind === 'npc' && e.mhp) where += ` · ${e.mhp} hp`;
+        if (e.kind === 'npc' && e.pts.length > 1) where += ` · ${e.pts.length} spots`;
         if (e.kind === 'obj') { const r = respawnNote(e); if (r) where += ' · ' + r; }
-        b.innerHTML = `<span class="pin"></span><span class="who"><span class="name">${esc(e.name)}</span>${kind ? `<span class="act">${esc(kind)}</span>` : ''}
+        b.innerHTML = `${e.kind === 'npc' && e.raw ? `<img class="mob-ic" alt="" src="${esc(IMG_BASE)}npcs/${encodeURIComponent(e.raw)}_stand1.png" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'pin'}))">` : '<span class="pin"></span>'}<span class="who"><span class="name">${esc(e.name)}</span>${kind ? `<span class="act${e.agg ? ' bad' : ''}">${esc(kind)}</span>` : ''}
             <span class="meta">${esc(where)}</span></span>${e.kind === 'obj' || e.kind === 'npc' ? '<span class="route-btn wiki-btn" role="link" title="Look it up on flatmmo.wiki">wiki</span>' : ''}<span class="route-btn" role="button" title="Directions to here">route</span>`;
         b.onclick = ev => {
             if (ev.target.classList.contains('wiki-btn')) { ev.stopPropagation(); window.open(wikiUrl(e.kind === 'obj' ? e.name : e.name), '_blank', 'noopener'); return; }
@@ -767,7 +808,7 @@ function frame() {
     }
     for (const p of players.values()) if (p.space === viewSpace && isOnline(p.data)) drawRoute(p);
     if (isRegion(viewSpace)) for (const p of players.values()) if (!isRegion(p.space) && parentMap(p.data.map) && regionNear(parentMap(p.data.map)) === viewSpace) drawInside(p, now);
-    if (sprites) drawLive(scene, now);
+    if (sprites) { drawMobSpots(scene); drawLive(scene, now); }
     for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayer(p, false, now, sprites, key);
     if (sel && sel.space === viewSpace) drawPlayer(sel, true, now, sprites, selected);
     if (sprites) drawObjects(scene, 'upper');
@@ -1043,6 +1084,28 @@ function liveEnts(scene) {
         it.st = st;
     }
     return out.filter(it => it.st).sort((a, b) => a.st.disp.y - b.st.disp.y);
+}
+function drawMobSpots(scene) {   // remembered mobs, faded, on maps nobody with the script is on right now
+    if (!showMobs) return;
+    const z = cam.zoom / PX_PER_TILE;
+    for (const { map } of scene) {
+        if (fresh(liveByMap.get(map))) continue;
+        for (const m of mobsByMap.get(map) || []) {
+            const im = img(`${IMG_BASE}npcs/${m.name}_stand1.png`);
+            for (const p of m.pts) {
+                const w = im ? Math.max(1, Math.round(im.naturalWidth / PX_PER_TILE)) : 1, h = im ? Math.max(1, Math.round(im.naturalHeight / PX_PER_TILE)) : 1;
+                const pos = toSpace(map, p.x, p.y);
+                hoverBox(pos.x, pos.y - (h - 1), w, h, { kind: 'npc', map, e: { name: m.name, label: m.label, hp: m.mhp, mhp: m.mhp, flags: m.flags.replace('f', ''), x: p.x, y: p.y, remembered: true } });
+                if (im) {
+                    const [sx, sy] = toScreen(pos.x, pos.y - (h - 1));
+                    ctx.globalAlpha = 0.5; blit(im, sx, sy, im.naturalWidth * z, im.naturalHeight * z, false); ctx.globalAlpha = 1;
+                } else {
+                    const [x, y] = toScreen(pos.x + .5, pos.y + .5);
+                    ctx.globalAlpha = 0.6; ctx.fillStyle = m.flags.includes('a') ? '#e0605a' : '#c9a0ff'; ctx.beginPath(); ctx.arc(x, y, Math.max(3, cam.zoom * .15), 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+                }
+            }
+        }
+    }
 }
 function drawLive(scene) {
     const z = cam.zoom / PX_PER_TILE;
@@ -1573,6 +1636,8 @@ function tipHtml(t) {
     if (t.kind === 'npc') {
         const e = t.e, f = e.flags || '';
         const chips = [f.includes('a') ? '<span class="tip-c bad">aggressive</span>' : '', f.includes('c') ? '<span class="tip-c">in combat</span>' : '', f.includes('s') ? '<span class="tip-c gold">shiny</span>' : ''].join('');
+        if (e.remembered) return `<div class="tip-h"><b>${esc(e.label || titleCase(e.name))}</b>${chips}</div>${e.mhp ? `<div class="tip-m">${e.mhp} hp</div>` : ''}
+            <div class="tip-m">${esc(placeLabel(t.map))} (${e.x}, ${e.y})</div><div class="tip-k">usually found here${cardOpen ? '' : ' · click for wiki and route'}</div>`;
         return `<div class="tip-h"><b>${esc(e.label || titleCase(e.name))}</b>${chips}</div>${hpBar(e.hp, e.mhp)}
             <div class="tip-m">${esc(placeLabel(t.map))} (${Math.floor(e.x)}, ${Math.floor(e.y)})</div>${cardOpen ? '' : '<div class="tip-k">click for wiki and route</div>'}`;
     }
@@ -2251,6 +2316,10 @@ trailsBtn.onclick = () => {
     showTrailMode();
 };
 showTrailMode();
+let showMobs = (() => { try { return localStorage.getItem('dsLiveMap_mobs') !== '0'; } catch { return true; } })();
+const mobsBtn = $('mobsBtn');
+mobsBtn.classList.toggle('on', showMobs);
+mobsBtn.onclick = () => { showMobs = !showMobs; mobsBtn.classList.toggle('on', showMobs); try { localStorage.setItem('dsLiveMap_mobs', showMobs ? '1' : '0'); } catch {} if (showMobs) loadMobs(); };
 heatBtn.onclick = () => { showHeat = !showHeat; heatBtn.classList.toggle('on', showHeat); if (showHeat) startHeat(); };
 $('copyLink').onclick = async () => {
     try { await navigator.clipboard.writeText(location.href); $('copyLink').textContent = 'copied!'; }
@@ -2429,6 +2498,7 @@ async function startFirebase() {
     // see syncSubs below. (The older world/objects had indoor objects mixed into outdoor maps and is no longer read.)
     // self-learning: every map anyone with the script has visited, with its area name
     d.onValue(d.ref(db, 'world/maps'), s => { for (const [k, v] of Object.entries(s.val() || {})) learnMap(k, v && v.area); computeLadderDepth(); });
+    loadMobs(true);
     // doors and map joins players have walked through (only small: a few numbers per door)
     d.onValue(d.ref(db, 'world/links'), s => setLinks(s.val()));
     d.onValue(d.ref(db, 'layout'), s => setLayout(s.val()));
@@ -2477,7 +2547,8 @@ async function poll() {
     try {
         if (!pollMeta) {   // never got these over the live connection: fetch them once
             pollMeta = true;
-            const [looks, maps, links, rt] = await Promise.all([getJson('looks'), getJson('world/maps'), getJson('world/links'), getJson('world/respawnTimes')]);
+            const [looks, maps, links, rt, mobs] = await Promise.all([getJson('looks'), getJson('world/maps'), getJson('world/links'), getJson('world/respawnTimes'), getJson('world/mobs')]);
+            if (!mobsLoadedAt) setMobs(mobs);
             setRespawnTimes(rt);
             if (!lookByName.size) for (const [k, v] of Object.entries(looks || {})) lookByName.set(k, String(v));
             for (const [k, v] of Object.entries(maps || {})) learnMap(k, v && v.area);
