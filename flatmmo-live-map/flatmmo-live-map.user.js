@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.15.2
+// @version      4.16.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -19,7 +19,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.15.2';
+    const VERSION = '4.16.0';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -268,16 +268,18 @@
             // Every entry must pass the database's format check, or the whole map's objects are refused: so round the
             // position (the server sends it as text, sometimes with decimals), keep names to letters/digits/_ , skip
             // anything broken, and stop at a whole entry before the 30000-character limit (never cut one in half).
-            const out = []; let len = 0;
+            const recs = [];
             for (const o of map_objects.slice(0, 800)) {
                 // unusual characters are encoded: '-' becomes '_x2d_' (the website turns it back)
                 const raw = DEPLETED_RE.test(o.filename) && orig.get(o.x + '_' + o.y) || o.filename;   // a mined rock is saved as the rock
                 const name = String(raw || '').replace(/[^A-Za-z0-9_]/g, c => '_x' + c.charCodeAt(0).toString(16) + '_').slice(0, 60), x = Math.round(Number(o.x)), y = Math.round(Number(o.y));
                 if (!name || !/[A-Za-z0-9]/.test(name) || !Number.isFinite(x) || !Number.isFinite(y)) continue;
                 const rec = [name, x, y, (o.contains_shadow_layer_images ? 's' : '') + (o.contains_lower_layer_images ? 'l' : '') + (o.contains_upper_layer_images ? 'u' : '')].join('|');
-                if (len + rec.length + 1 > 29900) break;
-                out.push(rec); len += rec.length + 1;
+                recs.push(rec);
             }
+            recs.sort();   // the game resends objects in any order: sorted, the same objects give the same list
+            const out = []; let len = 0;
+            for (const rec of recs) { if (len + rec.length + 1 > 29900) break; out.push(rec); len += rec.length + 1; }
             return out.join(';');
         } catch (e) { return ''; }
     }
@@ -295,7 +297,7 @@
     let sceneAt = 0, sceneLast = '', sceneInFlight = false, lookLast = '', objectsSent = {}, objectsAt = 0;
     // When you go through a door, the game swaps the map name and the room's objects at slightly different moments.
     // So after a map change, wait until the objects have really switched over (or long enough that they must have).
-    let curMap = null, mapSince = 0, objectsAtChange = '', objsLast = '', objsSince = 0;
+    let curMap = null, mapSince = 0, objectsAtChange = '', objsLast = '', objsSince = 0, propsNote = '', propsShown = '';
     async function shareScene(s) {
         if (sceneInFlight) return;
         sceneInFlight = true;
@@ -319,13 +321,21 @@
             }
             const objs = objectsOf();
             if (objs !== objsLast) { objsLast = objs; objsSince = Date.now(); }
-            const steady = Date.now() - objsSince > 2500;              // a door swap never sits still this long
+            // Busy towns resend their objects all the time (trees chopped, rocks mined…), so don't wait for a long quiet
+            // spell: a short one is enough to be past a door swap, and after 10 s on a map save it regardless.
+            const steady = Date.now() - objsSince > 1200 || since > 10000;
             const switched = objs !== objectsAtChange || since > 8000;   // same list as the map we just left? not yet
+            const n = objs ? objs.split(';').length : 0;
+            if (!objs) propsNote = 'no objects on this map (yet)';
+            else if (objectsSent[s.map] === objs) propsNote = `saved (${n})`;
+            else if (!switched || since <= 3000 || !steady) propsNote = 'waiting for the map to settle…';
             if (objs && steady && switched && since > 3000 && objectsSent[s.map] !== objs && Date.now() - objectsAt > OBJECTS_EVERY_MS) {
                 objectsAt = Date.now();
                 const r = await writeWithThrottle('props', `world/props/${keyFor(s.map)}`, objs);
-                if (r.ok) objectsSent[s.map] = objs;
+                if (r.ok) { objectsSent[s.map] = objs; propsNote = `saved (${n})`; }
+                else propsNote = `refused by the database (${r.status}), ${n} objects. Tell the map owner.`;
             }
+            if (propsNote !== propsShown) { propsShown = propsNote; renderBox(); }
         } catch (e) { /* try again next tick */ } finally { sceneInFlight = false; }
     }
 
@@ -675,6 +685,7 @@
         <div>Your dot is <b class="state"></b> on the public map.</div>
         <p class="m status"></p>
         <p class="m mapped" hidden style="color:#7CD992"></p>
+        <p class="m objs" hidden></p>
         <p class="m upd" hidden></p>
         <div style="margin-top:8px"><button data-a="pause"></button><button data-a="open">Open map</button><button data-a="mini"></button><button data-a="update" hidden>Update</button></div>
         <h5>Moving to another browser or PC?</h5>
@@ -737,6 +748,7 @@
         $('[data-a=pause]').textContent = paused ? 'Show me' : 'Hide me';
         $('[data-a=mini]').textContent = mini.on ? 'Hide mini-map' : 'Mini-map';
         $('.status').textContent = statusText;
+        $('.objs').textContent = propsNote ? 'Buildings and objects here: ' + propsNote : ''; $('.objs').hidden = !propsNote;
         const mp = $('.mapped'), parts = [];
         if (mapped.places) parts.push(`${mapped.places} new place${mapped.places > 1 ? 's' : ''}`);
         if (mapped.doors) parts.push(`${mapped.doors} door${mapped.doors > 1 ? 's' : ''}`);
