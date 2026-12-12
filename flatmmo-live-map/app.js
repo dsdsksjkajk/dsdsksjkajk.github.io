@@ -1142,7 +1142,7 @@ function banner(text) {
 // Each browser only reports a door after using it twice while walking (teleports, deaths and /stuck are left out by
 // the script). Here a door counts once two different players agree on it (same tiles, give or take one), or one player
 // has used it at least twice. Moving whole blocks of the map (joins) always needs two players.
-const EDGE_VOTERS = 2, DOOR_VOTERS = 2, DOOR_SOLO_USES = 2;   // a door shows once one player used it twice (that's when scripts share it)
+const EDGE_VOTERS = 2, DOOR_VOTERS = 2, DOOR_SOLO_USES = 1;   // a door shows once one player used it twice (that's when scripts share it)
 function edgeDir(l) {   // walked off one map's edge straight onto the next one: which way (in grid steps)
     const sameArea = !GRID_RE.test(l.a) && !GRID_RE.test(l.b) && !ROOM_RE.test(suffixOf(l.a)) && !ROOM_RE.test(suffixOf(l.b)) && suffixOf(l.a).replace(/\d+$/, '') === suffixOf(l.b).replace(/\d+$/, '');
     if (!(GRID_RE.test(l.a) && GRID_RE.test(l.b)) && !sameArea) return null;
@@ -1374,7 +1374,8 @@ const DOOR_GO = { down: 'Go down', up: 'Go up', in: 'Go inside', out: 'Go outsid
 function openDoorCard(l, x, y) {
     const kind = l.b ? doorKind(l.a, l.b) : 'door';
     const title = l.guess ? (l.b ? `${DOOR_ARROW[kind]} probably ${destName(l.b)}` : titleCase(prettyObj(l.ob))) : `${DOOR_ARROW[kind]} ${doorName(l)}`;
-    const note = l.guess ? (l.b ? 'Nobody has walked through it with the script yet, so this is a guess.' : 'Not explored yet: walk through it with the script to map it.') : 'Found by players walking through it.';
+    const note = l.guess ? (l.b ? 'Nobody has walked through it with the script yet, so this is a guess.' : 'Not explored yet: walk through it with the script to map it.')
+        : l.admin ? 'Placed by hand.' : l.voters === 1 && l.n <= 1 ? 'Seen once so far, so it may be slightly off. It firms up as people use it.' : 'Found by players walking through it.';
     cardOpen = { kind: 'door', l };
     tipEl.innerHTML = `<div class="tip-h"><b>${esc(title)}</b></div><div class="tip-k">${esc(note)}</div>
         <div class="tip-a">${l.b ? `<button type="button" data-go>${esc(DOOR_GO[kind])}${l.guess ? '?' : ''} →</button>` : ''}<button type="button" data-r>route here</button></div>

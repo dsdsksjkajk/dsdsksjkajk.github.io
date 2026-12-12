@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.14.0
+// @version      4.15.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -19,7 +19,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.14.0';
+    const VERSION = '4.15.0';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -273,11 +273,14 @@
     }
     // Self-learning map: every map you visit is remembered on the website for everyone (world/maps).
     const mapsNoted = new Set();
+    const mapped = { places: 0, doors: 0 };   // what this session added to the map (shown in the panel)
     async function noteMap(s, token) {
         const key = s.map + '|' + s.area;
         if (mapsNoted.has(key)) return;
+        let known = true;
+        try { known = (await (await fetch(`${DB}/world/maps/${keyFor(s.map)}.json?auth=${token}`)).json()) !== null; } catch (e) { /* assume known */ }
         const r = await writeWithThrottle('maps', `world/maps/${keyFor(s.map)}`, { t: SV, area: s.area || '' });
-        if (r.ok) mapsNoted.add(key);
+        if (r.ok) { mapsNoted.add(key); if (!known) { mapped.places++; renderBox(); } }
     }
     let sceneAt = 0, sceneLast = '', sceneInFlight = false, lookLast = '', objectsSent = {}, objectsAt = 0;
     // When you go through a door, the game swaps the map name and the room's objects at slightly different moments.
@@ -466,24 +469,24 @@
         const keys = Object.keys(doorBook);
         if (keys.length > 500) delete doorBook[keys.find(k => k !== key)];
         try { localStorage.setItem(DOORS_KEY, JSON.stringify(doorBook)); } catch (e) { /* storage full or blocked */ }
-        if (c.n >= 2 && (!c.sent || c.n >= c.sent * 2)) doorDirty.add(key);   // share at 2, 4, 8… uses
+        if (!c.sent || c.n >= c.sent * 2) doorDirty.add(key);   // share at 1, 2, 4, 8… uses
     }
     async function shareDoors() {
         if (!lastSent || !doorDirty.size || Date.now() - doorLastWrite < 6000) return;
         const key = doorDirty.values().next().value;
         const [a, b] = key.split('>');
-        const good = (doorBook[key] || []).filter(q => q.n >= 2).slice(0, 4);
+        const good = (doorBook[key] || []).filter(q => q.n >= 1).slice(0, 4);
         doorDirty.delete(key);
         if (!good.length || !A.uid) return;
         doorLastWrite = Date.now();
         const val = good.map(q => [q.f[0], q.f[1], q.to[0], q.to[1], Math.min(q.n, 9999)].join('|')).join(';');
         try {
             const r = await writeWithThrottle('links', `world/links/${keyFor(a)}/${keyFor(b)}/${A.uid}`, val);
-            if (r.ok) { for (const q of good) q.sent = q.n; try { localStorage.setItem(DOORS_KEY, JSON.stringify(doorBook)); } catch (e) { /* fine */ } }
+            if (r.ok) { for (const q of good) { if (!q.sent) mapped.doors++; q.sent = q.n; } renderBox(); try { localStorage.setItem(DOORS_KEY, JSON.stringify(doorBook)); } catch (e) { /* fine */ } }
             else doorDirty.add(key);
         } catch (e) { doorDirty.add(key); }
     }
-    for (const [key, list] of Object.entries(doorBook)) if (list.some(q => q.n >= 2 && (!q.sent || q.n >= q.sent * 2))) doorDirty.add(key);
+    for (const [key, list] of Object.entries(doorBook)) if (list.some(q => !q.sent || q.n >= q.sent * 2)) doorDirty.add(key);
 
     /* ---------------- sightings: shiny NPCs and bosses ----------------
        Any shiny NPC or boss on your screen is reported to world/sightings (what, where, who saw it), at most once a
@@ -657,6 +660,7 @@
         <h4>live map</h4>
         <div>Your dot is <b class="state"></b> on the public map.</div>
         <p class="m status"></p>
+        <p class="m mapped" hidden style="color:#7CD992"></p>
         <p class="m upd" hidden></p>
         <div style="margin-top:8px"><button data-a="pause"></button><button data-a="open">Open map</button><button data-a="mini"></button><button data-a="update" hidden>Update</button></div>
         <h5>Moving to another browser or PC?</h5>
@@ -719,6 +723,10 @@
         $('[data-a=pause]').textContent = paused ? 'Show me' : 'Hide me';
         $('[data-a=mini]').textContent = mini.on ? 'Hide mini-map' : 'Mini-map';
         $('.status').textContent = statusText;
+        const mp = $('.mapped'), parts = [];
+        if (mapped.places) parts.push(`${mapped.places} new place${mapped.places > 1 ? 's' : ''}`);
+        if (mapped.doors) parts.push(`${mapped.doors} door${mapped.doors > 1 ? 's' : ''}`);
+        mp.hidden = !parts.length; mp.textContent = parts.length ? 'Mapped this session: ' + parts.join(', ') : '';
     }
 
 
@@ -790,7 +798,7 @@
                     if (!c) cl.push(c = { b, fx, fy, tx, ty, uids: new Set(), n: 0 });
                     c.uids.add(uid); c.n = Math.max(c.n, n);
                 }
-                for (const c of cl) if ((c.uids.size >= 2 || c.n >= 2) && !(/^m\d+_\d+$/.test(b) && /^m\d+_\d+$/.test(map) && (c.fx <= 1 || c.fy <= 1 || c.fx >= 22 || c.fy >= 12) && (c.tx <= 1 || c.ty <= 1 || c.tx >= 22 || c.ty >= 12))) out.push(c);
+                for (const c of cl) if ((c.uids.size >= 2 || c.n >= 1) && !(/^m\d+_\d+$/.test(b) && /^m\d+_\d+$/.test(map) && (c.fx <= 1 || c.fy <= 1 || c.fx >= 22 || c.fy >= 12) && (c.tx <= 1 || c.ty <= 1 || c.tx >= 22 || c.ty >= 12))) out.push(c);
             }
             doorsFor.set(map, out);
         } catch (e) { doorsFor.delete(map); }

@@ -206,6 +206,9 @@ All saved objects are downloaded the first time someone types in the search box 
 
 ## Doors and joins (learned from players)
 
+The script's panel shows what you've added this session ("Mapped this session: 3 new places, 2 doors"), so people helping to map can see it's working. New rooms, basements and areas appear in their own view in the dropdown (and in search) rather than on the main map.
+
+
 The script watches for map changes and learns **doors** (this tile on map A leads to that tile on map B) and **joins** (walking off one map's edge onto another).
 
 Teleports must not count: teleport scrolls and books, worship teleports, /stuck and deaths. So a map change is only noted if:
@@ -213,9 +216,9 @@ Teleports must not count: teleport scrolls and books, worship teleports, /stuck 
 - you weren't fighting or dead in the last 5 seconds,
 - your position didn't jump on the old map just before.
 
-Your browser keeps these to itself and only shares a door after you've used the **same** one twice (`world/links/<from>/<to>/<your id>`).
+Since 4.15.0 your browser shares a door after the **first** use (`world/links/<from>/<to>/<your id>`), and again after 2, 4, 8… uses.
 
-The website shows a door once **two players** agree on it (same tiles, give or take one), or one player has used it **twice** (which is when their script shares it). FlatMMO maps mostly connect through exit tiles (the arrows on the ground) rather than the map edges, so those exits show as doors too. Doors appear as small amber doorway icons when zoomed in, with "→ where it goes" when zoomed further. Click one to jump to the other side. Someone inside a building is now drawn on its door instead of in the middle of the map.
+The website shows a door as soon as it's shared. Until a second use or a second player confirms it, its card says "seen once". Joining or moving whole maps still needs two players. FlatMMO maps mostly connect through exit tiles (the arrows on the ground) rather than the map edges, so those exits show as doors too. Doors appear as small amber doorway icons when zoomed in, with "→ where it goes" when zoomed further. Click one to jump to the other side. Someone inside a building is now drawn on its door instead of in the middle of the map.
 
 **Fixing misplaced maps.** Maps that are already on the map can be in the wrong spot too (odd map numbers, a wrong guess in `shifts`). Every chain of walked edge crossings (each confirmed by two players) shows how its maps really sit next to each other. If most maps in the chain agree with their current spots but a few don't, those few are moved to where the walks say, and their rooms, caves and named areas move with them. It needs a clear majority, and won't move a map onto one that's already there. You can see what was moved in the browser console ("maps moved to where players walked"). To undo a wrong move, delete the bad crossing in the admin page's Doors list. Crossings between maps of the same named area (two cave or mine pieces, for example) count too.
 
