@@ -58,8 +58,7 @@ window.LIVE_CONFIG = {
     m1001_1000_charcoal_under: 2,   // Gem Mine, ladder under the Mossy Rock in the Kiln Room
     // Hell
     m1000_1000_hell: 1, m1000_1000_hell2: 2, m1000_1000_hell3: 3, m1000_1000_hell4: 4, m1000_1000_hell5: 5,
-    // Thieves hideout and Frostvale caves
-    m1008_1003_thieves_hideout: 1,
+    // Frostvale caves (the thieves hideout's depth is worked out from its ladders: tunnel 1, hideout 2, below it 3)
     m1013_1142_cave: 1, m1015_1143_cave: 1, m1016_1143_cave: 1,
     // Sewers (manhole in Everbrook Center): same depth as the mine but under the same maps, so they get their own entry
     m1002_1000_sewers: '1 sewers', m1002_1001_sewers: '1 sewers', m1002_999_sewers: '1 sewers',

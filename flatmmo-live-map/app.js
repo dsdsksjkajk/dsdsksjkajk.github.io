@@ -23,6 +23,9 @@ const PARENT_RE = /^(m\d+_\d+)_(.+)$/;     // indoor / layered maps: m1000_1000_
 // (m1013_970_bundle_reward, east of Jafa outpost). They count as surface when players walk into them across a map edge
 // and there's no plain map at that spot, when config "surfaceMaps" lists them, or when an admin ticks it (layout/surface).
 const surfaceNamed = new Set();
+// Depth learned from ladders: a ladder joins two maps at the same spot, so one sits right under the other.
+// Counting down from the surface gives each underground area its real layer (Pirate Isle tunnel 1, thieves hideout 2…).
+const ladderDepth = new Map();   // map -> layer ("2", "1 sewers"…) when it differs from the guess by name
 let layoutSurface = new Map();   // map -> true (draw on the surface) / false (keep as its own place)
 const isGrid = map => GRID_RE.test(map || '') || surfaceNamed.has(map);
 const SHIFTS = C.shifts || [];
@@ -108,6 +111,7 @@ const ROOM_RE = new RegExp(C.roomWords || '^(inside\\d*|bank|mayor|shop|store|ho
 function layerOf(map) {
     if (UNDER[map] != null) return String(UNDER[map]);
     if (surfaceNamed.has(map)) return null;
+    if (ladderDepth.has(map)) return ladderDepth.get(map);
     const m = PARENT_RE.exec(map || ''); if (!m) return null;
     const h = /^hell(\d*)$/.exec(m[2]); if (h) return String(h[1] || 1);
     if (ROOM_RE.test(m[2]) || !UNDER_RE.test(m[2])) return null;
@@ -1207,6 +1211,68 @@ function computeSurfaceNamed() {
     queueMicrotask(() => { for (const p of players.values()) { p.space = spaceOf(p.data.map); const q = toSpace(p.data.map, p.data.x, p.data.y); p.from = { ...q }; p.to = { ...q }; p.disp = { ...q }; p.trail = []; } });
     return true;
 }
+function computeLadderDepth() {
+    const raw = m => (/^m\d+_\d+/.exec(m) || [''])[0];
+    const xy = m => { const r = /^m(\d+)_(\d+)/.exec(m); return r ? [+r[1], +r[2]] : null; };
+    const isUnder = m => { if (UNDER[m] != null || surfaceNamed.has(m)) return UNDER[m] != null; const p = PARENT_RE.exec(m); if (!p) return false;
+        return /^hell\d*$/.test(p[2]) || (!ROOM_RE.test(p[2]) && UNDER_RE.test(p[2])); };
+    const guess = m => { const s = suffixOf(m), h = /^hell(\d*)$/.exec(s); return h ? +(h[1] || 1) : 1; };
+    const fixed = m => UNDER[m] != null || /^hell\d*$/.test(suffixOf(m));
+    const maps = new Set();
+    for (const l of doorLinks) for (const m of [l.a, l.b]) if (isUnder(m)) maps.add(m);
+    for (const m of knownUnder) if (isUnder(m)) maps.add(m);
+    for (const m of learnedNames) if (isUnder(m)) maps.add(m);   // every learned map, so a tunnel with gaps in its walks still joins up
+    // maps with the same name next to each other are one area, on one layer
+    const parent = new Map([...maps].map(m => [m, m]));
+    const find = m => { while (parent.get(m) !== m) m = parent.get(m); return m; };
+    const list = [...maps];
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+        const p = xy(list[i]), q = xy(list[j]);
+        if (suffixOf(list[i]) === suffixOf(list[j]) && Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1])) <= 1) parent.set(find(list[j]), find(list[i]));
+    }
+    const depth = new Map();   // group -> number
+    for (const m of maps) if (fixed(m)) depth.set(find(m), parseInt(UNDER[m] != null ? UNDER[m] : guess(m)) || 1);
+    // ladders: walked between two different maps at the same spot, not across an edge
+    const ladders = doorLinks.filter(l => !l.edge && !edgeRaw(l) && raw(l.a) === raw(l.b) && l.a !== l.b);
+    const walks = doorLinks.filter(l => l.a !== l.b && raw(l.a) !== raw(l.b));   // tunnels and doors to somewhere else: same depth (from the surface: layer 1)
+    const d0 = m => isGrid(m) ? 0 : (maps.has(m) ? depth.get(find(m)) : undefined);
+    // count down from the surface: each step through a ladder is one layer deeper (the shortest way in decides)
+    for (let pass = 0; pass < 12; pass++) {
+        const found = [];
+        for (const l of ladders) for (const [x, y] of [[l.a, l.b], [l.b, l.a]]) {
+            if (!maps.has(y) || depth.has(find(y))) continue;
+            const dx = d0(x); if (dx !== undefined) found.push([find(y), dx + 1]);
+        }
+        for (const l of walks) for (const [x, y] of [[l.a, l.b], [l.b, l.a]]) {
+            if (!maps.has(y) || depth.has(find(y))) continue;
+            const dx = d0(x); if (dx !== undefined) found.push([find(y), Math.max(1, dx)]);
+        }
+        if (!found.length) break;
+        for (const [g, d] of found) if (!depth.has(g) || depth.get(g) > d) depth.set(g, d);
+    }
+    // two areas joined by a ladder with no way to tell which is on top: "name_2" goes under "name"
+    for (const l of ladders) {
+        if (!maps.has(l.a) || !maps.has(l.b)) continue;
+        const ga = find(l.a), gb = find(l.b);
+        if (depth.has(ga) || depth.has(gb) || ga === gb) continue;
+        const na = +(/_(\d+)$/.exec(suffixOf(l.a)) || [, 1])[1], nb = +(/_(\d+)$/.exec(suffixOf(l.b)) || [, 1])[1];
+        if (na !== nb) { depth.set(na < nb ? ga : gb, 1); depth.set(na < nb ? gb : ga, 2); }
+    }
+    const next = new Map();
+    for (const m of maps) {
+        if (fixed(m)) continue;
+        const d = depth.get(find(m)); if (d === undefined) continue;
+        const L = String(d) + (/sewer/.test(suffixOf(m)) ? ' sewers' : '');
+        const byName = /sewer/.test(suffixOf(m)) ? '1 sewers' : '1';
+        if (L !== byName) next.set(m, L);
+    }
+    const sig = JSON.stringify([...next].sort());
+    if (sig === computeLadderDepth.sig) return false;
+    computeLadderDepth.sig = sig;
+    ladderDepth.clear(); for (const [m, L] of next) ladderDepth.set(m, L);
+    queueMicrotask(() => { for (const p of players.values()) { p.space = spaceOf(p.data.map); const q = toSpace(p.data.map, p.data.x, p.data.y); p.from = { ...q }; p.to = { ...q }; p.disp = { ...q }; p.trail = []; } });
+    return true;
+}
 function parseLinks(val) {
     const out = [];
     let budget = 5000;
@@ -1237,6 +1303,7 @@ function setLinks(val) {
         if ([fx, fy, tx, ty].every(Number.isFinite)) { doorLinks = doorLinks.filter(l => !(l.a === a && l.b === b)); const l = { a, b, fx, fy, tx, ty, w: w || 1, h: h || 1, voters: 99, n: 99, admin: true }; l.edge = null; doorLinks.push(l); }
     }
     if (computeSurfaceNamed()) { for (const l of doorLinks) l.edge = l.admin ? null : edgeDir(l); }
+    computeLadderDepth();
     for (const l of doorLinks) for (const m of [l.a, l.b]) if (GRID_RE.test(m) && !gridMaps.has(m)) learnMap(m);
     addGridMaps([...surfaceNamed]);
     const moved = computeLearned(), fixed = computeCorrections();
@@ -2321,8 +2388,10 @@ canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
 
 // a map someone has been to: put it on the surface or its layer for good (no player needs to be there)
+const learnedNames = new Set();
 function learnMap(map, area) {
     if (!map) return;
+    learnedNames.add(map);
     if (area && area !== 'None' && area !== 'n/a') areaByMap.set(map, area);
     // only once its picture really exists, so a glitched name (e.g. a half-loaded "m1013_114") never lands on the map
     const mi = getMapImage(map);
@@ -2359,7 +2428,7 @@ async function startFirebase() {
     // map objects (world/props) and live NPCs / nearby players (world/live) are fetched per map, only for maps on screen:
     // see syncSubs below. (The older world/objects had indoor objects mixed into outdoor maps and is no longer read.)
     // self-learning: every map anyone with the script has visited, with its area name
-    d.onValue(d.ref(db, 'world/maps'), s => { for (const [k, v] of Object.entries(s.val() || {})) learnMap(k, v && v.area); });
+    d.onValue(d.ref(db, 'world/maps'), s => { for (const [k, v] of Object.entries(s.val() || {})) learnMap(k, v && v.area); computeLadderDepth(); });
     // doors and map joins players have walked through (only small: a few numbers per door)
     d.onValue(d.ref(db, 'world/links'), s => setLinks(s.val()));
     d.onValue(d.ref(db, 'layout'), s => setLayout(s.val()));
@@ -2412,7 +2481,7 @@ async function poll() {
             setRespawnTimes(rt);
             if (!lookByName.size) for (const [k, v] of Object.entries(looks || {})) lookByName.set(k, String(v));
             for (const [k, v] of Object.entries(maps || {})) learnMap(k, v && v.area);
-            if (!doorLinks.length) setLinks(links);
+            if (!doorLinks.length) setLinks(links); else computeLadderDepth();
         }
         setSightings(await getJson('world/sightings', { orderBy: '"t"', startAt: String(Date.now() - SIGHT_KEEP_MS) }));
         const v = await getJson('players', { orderBy: '"t"', startAt: String(Date.now() - HIDE_MIN * 60000) });
