@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.16.0
+// @version      4.16.1
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -19,7 +19,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.16.0';
+    const VERSION = '4.16.1';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -43,6 +43,10 @@
     const HEAT_KEEP_DAYS = 3;                   // your own heatmap days older than this
 
     const DB = DB_URL.replace(/\/+$/, '');
+    // used by the map-objects code and the respawn timers (declared up here so they exist before anything reads them)
+    const DEPLETED_RE = /(_stump|_depleted|_empty|^empty_rock|^empty_[a-z_]+)$/;
+    const origByMap = new Map();     // map -> Map("x_y" -> resource name seen there)
+    let objectsError = '';
     const keyFor = s => String(s).replace(/[.#$\[\]\/]/g, '_').slice(0, 60);
 
     /* ---------------- invisible anonymous sign-in (no account, nothing to type) ----------------
@@ -280,8 +284,9 @@
             recs.sort();   // the game resends objects in any order: sorted, the same objects give the same list
             const out = []; let len = 0;
             for (const rec of recs) { if (len + rec.length + 1 > 29900) break; out.push(rec); len += rec.length + 1; }
+            objectsError = '';
             return out.join(';');
-        } catch (e) { return ''; }
+        } catch (e) { objectsError = String(e && e.message || e).slice(0, 120); console.warn('[live map] reading map objects failed:', e); return ''; }
     }
     // Self-learning map: every map you visit is remembered on the website for everyone (world/maps).
     const mapsNoted = new Set();
@@ -326,7 +331,8 @@
             const steady = Date.now() - objsSince > 1200 || since > 10000;
             const switched = objs !== objectsAtChange || since > 8000;   // same list as the map we just left? not yet
             const n = objs ? objs.split(';').length : 0;
-            if (!objs) propsNote = 'no objects on this map (yet)';
+            if (!objs) propsNote = objectsError ? 'error: ' + objectsError + ' (tell the map owner)'
+                : `no objects found (game list: ${(() => { try { return Array.isArray(map_objects) ? map_objects.length + ' items' : typeof map_objects; } catch (e) { return 'missing'; } })()})`;
             else if (objectsSent[s.map] === objs) propsNote = `saved (${n})`;
             else if (!switched || since <= 3000 || !steady) propsNote = 'waiting for the map to settle…';
             if (objs && steady && switched && since > 3000 && objectsSent[s.map] !== objs && Date.now() - objectsAt > OBJECTS_EVERY_MS) {
@@ -553,8 +559,6 @@
        oak_tree_stump, sunflower_depleted…) the spot goes to world/respawn/<map>/<x_y> with the time; when it comes back the
        spot is cleared and the time it took is learned. Your own typical time per resource goes to world/respawnTimes, so
        the website can say "back in about 20 s". Only changes you actually watch happen count. */
-    const DEPLETED_RE = /(_stump|_depleted|_empty|^empty_rock|^empty_[a-z_]+)$/;
-    const origByMap = new Map();     // map -> Map("x_y" -> resource name seen there)
     const downAt = new Map();        // "map|x_y" -> { orig, at }
     const resTimes = {};             // resource -> [ms, …] (this browser)
     try { Object.assign(resTimes, JSON.parse(localStorage.getItem('dsLiveMap_respawn') || '{}')); } catch (e) { /* fresh */ }
