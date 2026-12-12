@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.13.1
+// @version      4.13.2
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -19,7 +19,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.13.1';
+    const VERSION = '4.13.2';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -28,6 +28,8 @@
     const DB_URL = 'https://flatmmo-live-map-default-rtdb.europe-west1.firebasedatabase.app';
     const MAP_URL = 'https://dsdsksjkajk.github.io/flatmmo-live-map/';
     const SCRIPT_URL = MAP_URL + 'flatmmo-live-map.user.js';
+    // updates open Tampermonkey's own install page, which works even when it doesn't catch a plain .user.js link
+    const INSTALL_URL = 'https://www.tampermonkey.net/script_installation.php#url=' + SCRIPT_URL;
     const SEND_EVERY_MS = 200;     // fastest send rate while moving (5 per second)
     const HEARTBEAT_MS = 20000;    // while standing still, one update every 20 s so the map knows you're online
     const HEAT_EVERY_MS = 30000;   // save "where I've been today" at most every 30 s
@@ -635,7 +637,7 @@
     const $ = sel => root.querySelector(sel);
     const tmsg = (t, cls) => { $('.tmsg').textContent = t; $('.tmsg').className = 'm tmsg ' + (cls || ''); };
     $('.pill').onclick = () => {
-        if (updateRequired) { window.open(SCRIPT_URL, '_blank', 'noopener'); return; }   // Tampermonkey shows its update page
+        if (updateRequired) { window.open(INSTALL_URL, '_blank', 'noopener'); return; }   // Tampermonkey shows its update page
         $('.box').hidden = !$('.box').hidden; renderBox();
     };
     $('[data-a=open]').onclick = () => {
@@ -655,7 +657,7 @@
             tmsg('Copied. Paste it with "Use a code" in the other browser. Keep it private: it lets that browser move your dot.', 'good');
         } catch (e) { tmsg("Couldn't copy: " + e.message, 'bad'); }
     };
-    $('[data-a=update]').onclick = () => window.open(SCRIPT_URL, '_blank', 'noopener');
+    $('[data-a=update]').onclick = () => window.open(INSTALL_URL, '_blank', 'noopener');
     $('[data-a=mini]').onclick = () => { setMini(!mini.on); renderBox(); };
     $('[data-a=use]').onclick = () => { $('.usebox').hidden = !$('.usebox').hidden; };
     $('[data-a=apply]').onclick = async () => {
