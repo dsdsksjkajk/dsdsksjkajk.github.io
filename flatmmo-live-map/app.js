@@ -509,6 +509,7 @@ async function loadAllProps() {
 }
 // Mobs and NPCs players' scripts have seen on each map (world/mobs/<map> = "name|shown name|max hp|flags|x.y,x.y;…"),
 // drawn faded where nobody is around and found by the search. Downloaded on start and every 5 minutes (small).
+let showMobs = (() => { try { return localStorage.getItem('dsLiveMap_mobs') !== '0'; } catch { return true; } })();
 const mobsByMap = new Map();   // map -> [{ name, label, mhp, flags, pts: [{x, y}] }]
 let mobsLoadedAt = 0, mobsLoading = false;
 function parseMobs(str) {
@@ -523,7 +524,7 @@ function setMobs(val) {
     mobsLoadedAt = Date.now(); placeIndexAt = 0;
 }
 async function loadMobs(force) {
-    if (!fb || mobsLoading || !force && Date.now() - mobsLoadedAt < 5 * 60000) return;
+    if (!fb || mobsLoading || !force && Date.now() - mobsLoadedAt < 2 * 60000) return;
     mobsLoading = true;
     try { setMobs((await fb.get(fb.ref(fb.db, 'world/mobs'))).val()); } catch (e) { /* next time */ } finally { mobsLoading = false; }
 }
@@ -808,7 +809,7 @@ function frame() {
     }
     for (const p of players.values()) if (p.space === viewSpace && isOnline(p.data)) drawRoute(p);
     if (isRegion(viewSpace)) for (const p of players.values()) if (!isRegion(p.space) && parentMap(p.data.map) && regionNear(parentMap(p.data.map)) === viewSpace) drawInside(p, now);
-    if (sprites) { drawMobSpots(scene); drawLive(scene, now); }
+    if (sprites) { drawMobSpots(scene); drawLive(scene, now); }   // drawLive leaves NPCs out when the mobs button is off
     for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayer(p, false, now, sprites, key);
     if (sel && sel.space === viewSpace) drawPlayer(sel, true, now, sprites, selected);
     if (sprites) drawObjects(scene, 'upper');
@@ -1074,7 +1075,7 @@ function liveEnts(scene) {
     const out = [], sharing = sharingNames(), now = performance.now();
     for (const { map } of scene) {
         const live = liveByMap.get(map); if (!fresh(live)) continue;
-        for (const n of live.npcs) out.push({ kind: 'npc', e: n, map });
+        if (showMobs) for (const n of live.npcs) out.push({ kind: 'npc', e: n, map });
         for (const q of live.others) if (!sharing.has(String(q.name).toLowerCase()) && !hiddenNames.has(keyFor(q.name).toLowerCase())) out.push({ kind: 'player', e: q, map });
     }
     for (const it of out) {
@@ -1089,10 +1090,12 @@ function drawMobSpots(scene) {   // remembered mobs, faded, on maps nobody with 
     if (!showMobs) return;
     const z = cam.zoom / PX_PER_TILE;
     for (const { map } of scene) {
-        if (fresh(liveByMap.get(map))) continue;
+        const live = liveByMap.get(map), liveNow = fresh(live) ? live.npcs : [];
         for (const m of mobsByMap.get(map) || []) {
             const im = img(`${IMG_BASE}npcs/${m.name}_stand1.png`);
             for (const p of m.pts) {
+                // a live one of the same kind close by is the real thing: skip the remembered spot under it
+                if (liveNow.some(n => n.name === m.name && Math.abs(n.x - p.x) <= 3 && Math.abs(n.y - p.y) <= 3)) continue;
                 const w = im ? Math.max(1, Math.round(im.naturalWidth / PX_PER_TILE)) : 1, h = im ? Math.max(1, Math.round(im.naturalHeight / PX_PER_TILE)) : 1;
                 const pos = toSpace(map, p.x, p.y);
                 hoverBox(pos.x, pos.y - (h - 1), w, h, { kind: 'npc', map, e: { name: m.name, label: m.label, hp: m.mhp, mhp: m.mhp, flags: m.flags.replace('f', ''), x: p.x, y: p.y, remembered: true } });
@@ -2316,10 +2319,10 @@ trailsBtn.onclick = () => {
     showTrailMode();
 };
 showTrailMode();
-let showMobs = (() => { try { return localStorage.getItem('dsLiveMap_mobs') !== '0'; } catch { return true; } })();
 const mobsBtn = $('mobsBtn');
+mobsBtn.title = 'Show mobs and NPCs: live ones, and faded where they\'re usually found';
 mobsBtn.classList.toggle('on', showMobs);
-mobsBtn.onclick = () => { showMobs = !showMobs; mobsBtn.classList.toggle('on', showMobs); try { localStorage.setItem('dsLiveMap_mobs', showMobs ? '1' : '0'); } catch {} if (showMobs) loadMobs(); };
+mobsBtn.onclick = () => { showMobs = !showMobs; mobsBtn.classList.toggle('on', showMobs); try { localStorage.setItem('dsLiveMap_mobs', showMobs ? '1' : '0'); } catch {} if (showMobs) loadMobs(true); };
 heatBtn.onclick = () => { showHeat = !showHeat; heatBtn.classList.toggle('on', showHeat); if (showHeat) startHeat(); };
 $('copyLink').onclick = async () => {
     try { await navigator.clipboard.writeText(location.href); $('copyLink').textContent = 'copied!'; }
