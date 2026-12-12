@@ -82,6 +82,9 @@ window.LIVE_CONFIG = {
   ],
   // Named areas to show together as one (their maps line up once moved by "shifts").
   zoneJoin: { phantos: 'ghost_mansion' },
+  // outdoor maps that have a word in their name but are just the next bit of the surface (found on their own when
+  // players walk into them across a map edge; list them here to be sure, or use "put it on the surface" in edit mode)
+  surfaceMaps: ['m1013_970_bundle_reward', 'm1010_970_c'],   // either side of Jafa outpost, open after a quest
   // Labels shown on the underground layers (and in the player list) for these maps.
   placeNames: {
     m1000_1000_hell: 'Hell 1', m1000_1000_hell2: 'Hell 2', m1000_1000_hell3: 'Hell 3', m1000_1000_hell4: 'Hell 4', m1000_1000_hell5: 'Hell 5',

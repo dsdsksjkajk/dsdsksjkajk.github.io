@@ -315,6 +315,11 @@
           }
         }
       },
+      "surface": {
+        "$map": {
+          ".validate": "$map.matches(/^m[0-9]{1,5}_[0-9]{1,5}_[A-Za-z0-9_]{1,40}$/) && newData.isBoolean()"
+        }
+      },
       "$other": {
         ".validate": false
       }
