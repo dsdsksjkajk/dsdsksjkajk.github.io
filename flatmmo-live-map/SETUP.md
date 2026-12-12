@@ -95,10 +95,16 @@ Unhide and unblock are in the same lists. The ID belongs to one browser: if you 
 Once the admin page has confirmed a browser as admin, the live map shows an **edit** button in that browser (the map page signs in with the same login). In edit mode, click a map to select it (orange outline). Then:
 - **rename:** the name shows everywhere on the map (`layout/names`).
 - **move ← ↑ ↓ →** (or arrow keys): moves it one map step (`layout/moves`). Tick **whole block** (or hold Shift) to move every map connected to it, for example a whole island. Hand-moved maps are never "corrected" by players' walks.
-- **add door from here:** click the door spot on the selected map, then click where it comes out on any map (use the dropdown or doors to get there). It shows at once as a confirmed door (`layout/doors`).
 - **hide map:** for glitch or junk maps (`layout/hidden`). Hidden maps are listed at the bottom of the panel, with × to show them again.
 - **reset:** removes your move and name for that map.
-- clicking a door spot in edit mode gives a **delete door** button (removes both player-learned and hand-made doors).
+- in edit mode every door is **outlined** with where it leads. Click one for:
+  - **set where it leads:** the door keeps its area, and you click where it comes out.
+  - **redraw door area:** click two opposite corners (or the same tile twice), so a door can cover a whole doorway, e.g. 2×1.
+  - **delete door:** removes both player-learned and hand-made doors.
+  Unmapped ladders, holes and cave entrances get **link this entrance**, which uses the whole object as the door.
+- **add door from here** also takes two corner clicks, then the other side.
+
+Hand-made doors are stored as `fx|fy|tx|ty|w|h` and override a player-learned door between the same two maps.
 
 Everything saves straight away and everyone sees it. Only admins can write to `layout` (the rules), and Esc cancels adding a door.
 

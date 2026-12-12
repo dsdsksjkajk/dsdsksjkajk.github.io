@@ -1179,8 +1179,8 @@ function setLinks(val) {
     lastLinksVal = val;
     doorLinks = parseLinks(val);
     for (const [a, bs] of Object.entries(layoutDoors || {})) for (const [b, str] of Object.entries(bs || {})) {   // doors added by hand
-        const [fx, fy, tx, ty] = String(str).split('|').map(Number);
-        if ([fx, fy, tx, ty].every(Number.isFinite)) { doorLinks = doorLinks.filter(l => !(l.a === a && l.b === b)); const l = { a, b, fx, fy, tx, ty, voters: 99, n: 99, admin: true }; l.edge = edgeDir(l); doorLinks.push(l); }
+        const [fx, fy, tx, ty, w, h] = String(str).split('|').map(Number);
+        if ([fx, fy, tx, ty].every(Number.isFinite)) { doorLinks = doorLinks.filter(l => !(l.a === a && l.b === b)); const l = { a, b, fx, fy, tx, ty, w: w || 1, h: h || 1, voters: 99, n: 99, admin: true }; l.edge = null; doorLinks.push(l); }
     }
     for (const l of doorLinks) for (const m of [l.a, l.b]) if (GRID_RE.test(m) && !gridMaps.has(m)) learnMap(m);
     const moved = computeLearned(), fixed = computeCorrections();
@@ -1325,6 +1325,7 @@ let doorHits = [], doorTipShown = false, doorHover = null;
 // Where a door really is on its map. If the way back out is known, that's where the game puts you outside: right at
 // the door, and the same for everyone. Otherwise the spot the walk was heading for.
 function doorSpot(l) {
+    if (l.admin) return [l.fx, l.fy];   // placed by hand: exactly there
     const back = !l.guess && doorLinks.find(r => r.a === l.b && r.b === l.a && !r.edge);
     return back ? [back.tx, back.ty] : [l.fx, l.fy];
 }
@@ -1340,18 +1341,24 @@ function drawDoors(scene) {
         for (const l of known) {
             const [fx, fy] = doorSpot(l), id = l.b + '|' + fx + ',' + fy;
             if (seen.has(map + id)) continue; seen.add(map + id);
-            spots.push({ l, fx, fy, w: 1, h: 1 });
+            spots.push({ l, fx, fy, w: l.w || 1, h: l.h || 1 });
         }
         for (const ob of objectsByMap.get(map) || []) {   // ladders / holes / stairs nobody has mapped yet
             if (!ENTRANCE_RE.test(ob.f) || known.some(l => { const [fx, fy] = doorSpot(l); return Math.abs(fx - ob.x) <= 2 && Math.abs(fy - ob.y) <= 2; })) continue;
             const im = img(`${IMG_BASE}objects/${ob.f}1_lower.png`);
             const w = im ? im.naturalWidth / PX_PER_TILE : 1, h = im ? im.naturalHeight / PX_PER_TILE : 1;
-            spots.push({ l: { a: map, b: guessWhere(map, ob.f), fx: ob.x, fy: ob.y, tx: WORLD.mapW / 2, ty: WORLD.mapH / 2, guess: true, ob: ob.f }, fx: ob.x, fy: ob.y, w, h });
+            spots.push({ l: { a: map, b: guessWhere(map, ob.f), fx: ob.x, fy: ob.y, w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)), tx: WORLD.mapW / 2, ty: WORLD.mapH / 2, guess: true, ob: ob.f }, fx: ob.x, fy: ob.y, w, h });
         }
         for (const q of spots) {
             if (!inView(o.x + q.fx - 1, o.y + q.fy - 1, q.w + 2, q.h + 2)) continue;
             const [x0, y0] = toScreen(o.x + q.fx - .25, o.y + q.fy - .25), [x1, y1] = toScreen(o.x + q.fx + q.w + .25, o.y + q.fy + q.h + .25);
             doorHits.push({ x0, y0, x1, y1, l: q.l });
+            if (editMode) {
+                const [ex0, ey0] = toScreen(o.x + q.fx, o.y + q.fy), [ex1, ey1] = toScreen(o.x + q.fx + q.w, o.y + q.fy + q.h);
+                ctx.strokeStyle = q.l.guess ? 'rgba(201,205,214,.8)' : ACCENT; ctx.lineWidth = 1.5; ctx.setLineDash(q.l.guess ? [3, 3] : [6, 3]);
+                ctx.strokeRect(ex0, ey0, ex1 - ex0, ey1 - ey0); ctx.setLineDash([]);
+                if (cam.zoom >= 12) { ctx.font = SUB_FONT; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; const t = q.l.b ? '→ ' + doorName(q.l) : '? ' + titleCase(prettyObj(q.l.ob)), tw = ctx.measureText(t).width + 8; ctx.fillStyle = 'rgba(14,16,19,.85)'; ctx.fillRect(ex0, ey1 + 2, tw, 15); ctx.fillStyle = q.l.guess ? '#C9CDD6' : ACCENT; ctx.fillText(t, ex0 + 4, ey1 + 4); }
+            }
             if (doorHover && doorHover.a === q.l.a && doorHover.fx === q.l.fx && doorHover.fy === q.l.fy && doorHover.b === q.l.b) {
                 ctx.strokeStyle = ACCENT; ctx.lineWidth = 2; ctx.setLineDash(q.l.guess ? [4, 4] : []);
                 roundRect(x0, y0, x1 - x0, y1 - y0, 6); ctx.stroke(); ctx.setLineDash([]);
@@ -1371,9 +1378,14 @@ function openDoorCard(l, x, y) {
     cardOpen = { kind: 'door', l };
     tipEl.innerHTML = `<div class="tip-h"><b>${esc(title)}</b></div><div class="tip-k">${esc(note)}</div>
         <div class="tip-a">${l.b ? `<button type="button" data-go>${esc(DOOR_GO[kind])}${l.guess ? '?' : ''} →</button>` : ''}<button type="button" data-r>route here</button></div>
-        ${editMode && !l.guess ? '<div class="tip-a"><button type="button" data-del style="color:var(--bad)">delete door</button></div>' : ''}`;
+        ${editMode ? `<div class="tip-a"><button type="button" data-lead>${l.guess ? 'link this entrance' : 'set where it leads'}</button><button type="button" data-area>redraw door area</button></div>
+            ${l.guess ? '' : '<div class="tip-a"><button type="button" data-del style="color:var(--bad)">delete door</button></div>'}` : ''}`;
     tipEl.classList.add('card'); tipEl.hidden = false; placeTip(x, y);
     const go = tipEl.querySelector('[data-go]'); if (go) go.onclick = () => { closeCard(); goThrough(l); };
+    const lead = tipEl.querySelector('[data-lead]');
+    if (lead) lead.onclick = () => { closeCard(); const [fx, fy] = l.guess ? [l.fx, l.fy] : doorSpot(l); editSel = l.a; editStep = { kind: 'to', a: l.a, fx, fy, w: l.w || 1, h: l.h || 1, replace: l.guess ? null : l }; renderEdit(); };
+    const area = tipEl.querySelector('[data-area]');
+    if (area) area.onclick = () => { closeCard(); editSel = l.a; editStep = { kind: 'area', door: l }; renderEdit(); };
     const del = tipEl.querySelector('[data-del]');
     if (del) del.onclick = () => { if (!confirm(`Delete the door ${l.a} → ${l.b}?`)) return; closeCard(); saveLayout({ [`world/links/${keyFor(l.a)}/${keyFor(l.b)}`]: null, [`layout/doors/${keyFor(l.a)}/${keyFor(l.b)}`]: null }, 'Door deleted'); };
     tipEl.querySelector('[data-r]').onclick = () => { const [fx, fy] = l.guess ? [l.fx, l.fy] : doorSpot(l); routeTo({ kind: 'obj', name: title.replace(/^[^ ]+ /, ''), map: l.a, pts: [{ x: fx, y: fy }] }); closeCard(); };
@@ -1955,7 +1967,7 @@ function setLayout(v) {
     queueMicrotask(() => { for (const p of players.values()) { const q = toSpace(p.data.map, p.data.x, p.data.y); p.from = { ...q }; p.to = { ...q }; p.disp = { ...q }; p.trail = []; } });
     renderEdit();
 }
-let editMode = false, editSel = null, editStep = null, editHover = null;
+let editMode = false, editSel = null, editStep = null, editHover = null, editHoverTile = null;
 async function checkAdmin() {
     let flag = null; try { flag = localStorage.getItem('dsLiveMap_admin'); } catch (e) { /* no storage */ }
     if (!flag || !fb) return;
@@ -1994,10 +2006,11 @@ function renderEdit() {
     if (!editMode) { el.hidden = true; return; }
     el.hidden = false;
     const hiddenList = [...layoutHidden].sort();
-    const step = editStep ? (editStep.kind === 'from' ? 'Adding a door: click the door spot on the selected map. (Esc cancels)'
-        : `Adding a door from (${editStep.fx}, ${editStep.fy}): now click where it comes out, on any map. Use the dropdown or doors to get there. (Esc cancels)`) : '';
+    const step = !editStep ? '' : editStep.kind === 'area'
+        ? (editStep.first ? `Now click the opposite corner of the door (or the same tile again for a 1-tile door). (Esc cancels)` : `Click one corner of the door on ${editStep.door ? editStep.door.a : editSel}. (Esc cancels)`)
+        : `Door from (${editStep.fx}, ${editStep.fy})${(editStep.w || 1) > 1 || (editStep.h || 1) > 1 ? `, ${editStep.w}×${editStep.h}` : ''}: now click where it comes out, on any map. Use the dropdown or doors to get there. (Esc cancels)`;
     if (!editSel) {
-        $('editBody').innerHTML = `<div class="al-k">Click a map to edit it.${step ? '<br>' + esc(step) : ''}</div>`;
+        $('editBody').innerHTML = step ? `<div class="ed-step">${esc(step)}</div>` : `<div class="al-k">Click a map to edit it, or a door (outlined) to edit the door.</div>`;
     } else {
         const [mx, my] = layoutMoves.get(editSel) || [0, 0], n = blockOf(editSel).length;
         $('editBody').innerHTML = `<div class="ed-id"><b>${esc(editSel)}</b> <span class="al-k">${esc(placeLabel(editSel))}${mx || my ? ` · moved ${mx}, ${my}` : ''}</span></div>
@@ -2006,30 +2019,41 @@ function renderEdit() {
               <label class="al-o" style="margin:0"><input type="checkbox" id="edBlock"> whole block (${n})</label></div>
             <div class="ed-row"><button id="edDoor">add door from here</button><button id="edHide" class="danger">hide map</button><button id="edReset">reset</button></div>
             ${step ? `<div class="ed-step">${esc(step)}</div>` : ''}
-            <div class="al-k" style="margin-top:6px">Arrow keys move the map (Shift: whole block). Click a door spot for "delete door".</div>`;
+            <div class="al-k" style="margin-top:6px">Arrow keys move the map (Shift: whole block). Click a door (outlined) to change where it leads, redraw it or delete it.</div>`;
         $('edName').onsubmit = e => { e.preventDefault(); const v = $('edNameIn').value.trim().slice(0, 40); saveLayout({ [`layout/names/${keyFor(editSel)}`]: v || null }, v ? 'Renamed' : 'Name removed'); };
         for (const b of el.querySelectorAll('[data-mv]')) b.onclick = () => { const [dx, dy] = b.dataset.mv.split(',').map(Number); moveSel(dx, WORLD.yUp ? dy : -dy, $('edBlock').checked); };
-        $('edDoor').onclick = () => { editStep = { kind: 'from' }; renderEdit(); };
+        $('edDoor').onclick = () => { editStep = { kind: 'area', door: null }; renderEdit(); };
         $('edHide').onclick = () => { if (confirm(`Hide ${editSel} from the map for everyone?`)) { saveLayout({ [`layout/hidden/${keyFor(editSel)}`]: true }, 'Hidden ' + editSel); editSel = null; } };
         $('edReset').onclick = () => { if (confirm(`Undo your moves and name for ${editSel}?`)) saveLayout({ [`layout/moves/${keyFor(editSel)}`]: null, [`layout/names/${keyFor(editSel)}`]: null }, 'Reset ' + editSel); };
     }
     $('editHidden').innerHTML = hiddenList.length ? '<div class="al-s">Hidden maps</div>' + hiddenList.map(m => `<span class="chip">${esc(m)}<button type="button" data-unhide="${esc(m)}" title="Show again">×</button></span>`).join(' ') : '';
     for (const b of el.querySelectorAll('[data-unhide]')) b.onclick = () => saveLayout({ [`layout/hidden/${keyFor(b.dataset.unhide)}`]: null }, 'Shown again');
 }
+function doorValue(fx, fy, tx, ty, w, h) { return `${fx}|${fy}|${tx}|${ty}` + ((w || 1) > 1 || (h || 1) > 1 ? `|${Math.min(w, 99)}|${Math.min(h, 99)}` : ''); }
 function editTap(x, y) {
     const hit = mapAt(x, y);
-    if (editStep && editStep.kind === 'from') {
-        if (!hit || hit.map !== editSel) { alertNow('Click on the selected map', 'The door has to start on ' + editSel + '.', null, true, 3000); return; }
-        editStep = { kind: 'to', a: hit.map, fx: hit.tx, fy: hit.ty }; renderEdit(); return;
+    if (editStep && editStep.kind === 'area') {   // two clicks: opposite corners of the door (the same tile twice = one tile)
+        const onMap = editStep.door ? editStep.door.a : editSel;
+        if (!hit || hit.map !== onMap) { alertNow('Click on ' + onMap, 'The door area has to be on that map.', null, true, 3000); return; }
+        if (!editStep.first) { editStep.first = [hit.tx, hit.ty]; renderEdit(); return; }
+        const [ax, ay] = editStep.first, fx = Math.min(ax, hit.tx), fy = Math.min(ay, hit.ty), w = Math.abs(ax - hit.tx) + 1, h = Math.abs(ay - hit.ty) + 1;
+        const d = editStep.door;
+        if (d && d.b) {   // redraw an existing door: keep where it leads
+            editStep = null;
+            saveLayout({ [`layout/doors/${keyFor(d.a)}/${keyFor(d.b)}`]: doorValue(fx, fy, d.admin ? d.tx : d.tx, d.ty, w, h) }, 'Door area changed');
+        } else editStep = { kind: 'to', a: onMap, fx, fy, w, h, replace: null };
+        renderEdit(); return;
     }
     if (editStep && editStep.kind === 'to') {
         if (!hit) return;
         if (hit.map === editStep.a) { alertNow('Pick another map', 'A door goes from one map to another.', null, true, 3000); return; }
         const s = editStep; editStep = null;
-        saveLayout({ [`layout/doors/${keyFor(s.a)}/${keyFor(hit.map)}`]: `${s.fx}|${s.fy}|${hit.tx}|${hit.ty}` }, `Door added: ${placeLabel(s.a)} → ${placeLabel(hit.map)}`);
+        const up = { [`layout/doors/${keyFor(s.a)}/${keyFor(hit.map)}`]: doorValue(s.fx, s.fy, hit.tx, hit.ty, s.w, s.h) };
+        if (s.replace && s.replace.b !== hit.map) { up[`world/links/${keyFor(s.a)}/${keyFor(s.replace.b)}`] = null; up[`layout/doors/${keyFor(s.a)}/${keyFor(s.replace.b)}`] = null; }
+        saveLayout(up, `Door: ${placeLabel(s.a)} → ${placeLabel(hit.map)}`);
         renderEdit(); return;
     }
-    const door = doorAt(x, y); if (door && !door.guess) return openDoorCard(door, x, y);
+    const door = doorAt(x, y); if (door) return openDoorCard(door, x, y);
     editSel = hit ? hit.map : null; renderEdit();
 }
 function drawEdit(scene) {
@@ -2043,9 +2067,16 @@ function drawEdit(scene) {
     };
     if (editHover && editHover !== editSel) box(editHover, [6, 5], 'rgba(232,163,61,.6)', 1.5);
     if (editSel) box(editSel, [], ACCENT, 3);
-    if (editStep && editStep.kind === 'to') {   // where the new door starts
-        const q = scene.find(s => s.map === editStep.a);
-        if (q && q.o) { const [x, y] = toScreen(q.o.x + editStep.fx + .5, q.o.y + editStep.fy + .5); ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill(); }
+    const rect = (map, fx, fy, w, h, fill) => {
+        const q = scene.find(s => s.map === map); if (!q || !q.o) return;
+        const [x0, y0] = toScreen(q.o.x + fx, q.o.y + fy), [x1, y1] = toScreen(q.o.x + fx + w, q.o.y + fy + h);
+        ctx.fillStyle = fill; ctx.fillRect(x0, y0, x1 - x0, y1 - y0); ctx.strokeStyle = ACCENT; ctx.lineWidth = 2; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    };
+    if (editStep && editStep.kind === 'to') rect(editStep.a, editStep.fx, editStep.fy, editStep.w || 1, editStep.h || 1, 'rgba(232,163,61,.3)');   // the door being linked
+    if (editStep && editStep.kind === 'area' && editStep.first) {   // the area so far, up to the tile under the mouse
+        const onMap = editStep.door ? editStep.door.a : editSel, [ax, ay] = editStep.first;
+        const [bx, by] = editHoverTile && editHoverTile.map === onMap ? [editHoverTile.tx, editHoverTile.ty] : [ax, ay];
+        rect(onMap, Math.min(ax, bx), Math.min(ay, by), Math.abs(ax - bx) + 1, Math.abs(ay - by) + 1, 'rgba(232,163,61,.25)');
     }
 }
 $('editBtn').onclick = () => {
@@ -2134,7 +2165,7 @@ canvas.addEventListener('pointerdown', e => {
 canvas.addEventListener('pointerleave', () => { mouse.in = false; doorHover = null; });
 canvas.addEventListener('pointermove', e => {
     if (e.pointerType === 'mouse') { mouse.x = e.clientX; mouse.y = e.clientY; mouse.in = true; }
-    if (editMode && !pointers.size) { const h = mapAt(e.clientX, e.clientY); editHover = h ? h.map : null; }
+    if (editMode && !pointers.size) { const h = mapAt(e.clientX, e.clientY); editHover = h ? h.map : null; editHoverTile = h; }
     if (!pointers.size) { doorHover = e.pointerType === 'mouse' ? doorAt(e.clientX, e.clientY) || null : null; canvas.style.cursor = (tagAt(e.clientX, e.clientY) || doorHover || (hoverAt(e.clientX, e.clientY) || {}).t?.kind === 'player') ? 'pointer' : ''; }
     if (!pointers.has(e.pointerId)) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
