@@ -237,8 +237,8 @@ function parseLive(map, v) {
     for (const e of [...npcList, ...others]) {
         const k = map + '|' + e.id, pos = toSpace(map, e.x, e.y);
         let st = ents.get(k);
-        if (!st || Math.hypot(st.to.x - pos.x, st.to.y - pos.y) > 3) st = { from: { ...pos }, to: { ...pos }, disp: { ...pos }, start: now };
-        else { st.from = { ...st.disp }; st.to = { ...pos }; st.start = now; }
+        if (!st || Math.hypot(st.to.x - pos.x, st.to.y - pos.y) > JUMP_TILES) st = { from: { ...pos }, to: { ...pos }, disp: { ...pos }, start: now, dur: 1000 };
+        else { st.dur = Math.max(200, Math.min(2000, now - st.start)); st.from = { ...st.disp }; st.to = { ...pos }; st.start = now; }
         st.seen = now; ents.set(k, st); e.k = k;
     }
     liveByMap.set(map, { t: (v.t || 0) - serverOffset, npcs: npcList, others });
@@ -297,7 +297,7 @@ function upsert(key, d) {
         players.set(key, p);
     } else {
         const gap = now - p.lastArrival;
-        const jumped = p.space !== space || Math.hypot(p.to.x - pos.x, p.to.y - pos.y) > 3;
+        const jumped = p.space !== space || Math.hypot(p.to.x - pos.x, p.to.y - pos.y) > JUMP_TILES;
         if (jumped) {   // changed space or teleported: snap, and don't draw a line across the map
             p.disp = { ...pos };
             if (p.trail.length) p.trail.push(null);   // break in the trail
@@ -306,7 +306,7 @@ function upsert(key, d) {
         p.from = { ...p.disp };
         p.to = { ...pos };
         p.start = now;
-        p.dur = Math.max(80, Math.min(400, gap));   // animate over about the time between updates
+        p.dur = Math.max(80, Math.min(900, gap));   // play the move back over the time it took (running looks twice as fast)
         p.lastArrival = now;
         p.data = d;
     }
@@ -655,13 +655,17 @@ function resize() {
 window.addEventListener('resize', resize);
 
 const ease = t => t < 0 ? 0 : t > 1 ? 1 : t * (2 - t);
+// Moves are played back at a steady speed over the time between two updates, so a running player goes twice as fast as
+// a walking one. Only a real jump (10+ tiles at once on the same map, e.g. a teleport) snaps.
+const steady = t => t < 0 ? 0 : t > 1 ? 1 : t;
+const JUMP_TILES = 10;
 const toScreen = (x, y) => [(x - cam.x) * cam.zoom + W / 2, (y - cam.y) * cam.zoom + H / 2];
 const inView = (x, y, w, h) => { const [a, b] = toScreen(x, y); return a < W && b < H && a + w * cam.zoom > 0 && b + h * cam.zoom > 0; };
 
 function frame() {
     const now = performance.now();
     for (const p of players.values()) {
-        const k = ease((now - p.start) / p.dur);
+        const k = steady((now - p.start) / p.dur);
         p.disp.x = p.from.x + (p.to.x - p.from.x) * k;
         p.disp.y = p.from.y + (p.to.y - p.from.y) * k;
     }
@@ -729,11 +733,7 @@ function frame() {
     for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayer(p, false, now, sprites, key);
     if (sel && sel.space === viewSpace) drawPlayer(sel, true, now, sprites, selected);
     if (sprites) drawObjects(scene, 'upper');
-    drawDirections();
-    drawRespawns(scene);
-    drawDoors(scene);
-    drawSightings();
-    drawHighlight();
+    for (const step of [drawDirections, () => drawRespawns(scene), () => drawDoors(scene), drawSightings, drawHighlight]) { ctx.save(); step(); ctx.restore(); }
     const tags = [];
     for (const [key, p] of players) if (p.space === viewSpace) { const t = playerTag(p, key === selected, sprites, key); if (t) tags.push(t); }
     if (sprites) tags.push(...nearbyTags(scene));
@@ -884,6 +884,7 @@ function label(text, sub, x, y, isSel, more = 0, small = false) {
     ctx.fillStyle = small ? 'rgba(14,16,19,.72)' : 'rgba(14,16,19,.86)';
     roundRect(lx, ly, w, h, 999); ctx.fill();
     ctx.strokeStyle = isSel ? 'rgba(232,163,61,.6)' : more ? 'rgba(232,163,61,.35)' : '#2A2E35'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.textAlign = 'left';   // other layers centre their text; name labels are laid out from the left
     ctx.textBaseline = 'middle';
     ctx.font = TAG_FONT(small); ctx.fillStyle = small ? '#C9CDD6' : '#ECE9E4'; ctx.fillText(text, lx + 7, ly + h / 2 + .5);
     let cx = lx + 7 + ctx.measureText(text).width;
@@ -999,7 +1000,7 @@ function liveEnts(scene) {
     }
     for (const it of out) {
         const st = ents.get(it.e.k); if (!st) continue;
-        const k = ease((now - st.start) / 1000);
+        const k = steady((now - st.start) / (st.dur || 1000));
         st.disp.x = st.from.x + (st.to.x - st.from.x) * k; st.disp.y = st.from.y + (st.to.y - st.from.y) * k;
         it.st = st;
     }
@@ -1276,6 +1277,20 @@ function doorKind(a, b) {
     return 'door';
 }
 const DOOR_ARROW = { down: '↓', up: '↑', in: '→', out: '←', door: '→' };
+// "Inside" says little: if an object sits right where the door starts (a well, a hut, a hole…), name the door after it
+function doorName(l) {
+    const name = destName(l.b);
+    if (!/^inside$/i.test(name)) return name;
+    let best = null, bd = 2.6;
+    for (const ob of objectsByMap.get(l.a) || []) {
+        if (SKIP_OBJ.test(ob.f)) continue;
+        const im = img(`${IMG_BASE}objects/${ob.f}1_lower.png`);
+        const w = im ? im.naturalWidth / PX_PER_TILE : 1, h = im ? im.naturalHeight / PX_PER_TILE : 1;
+        const dx = Math.max(ob.x - l.fx, 0, l.fx - (ob.x + w - 1)), dy = Math.max(ob.y - l.fy, 0, l.fy - (ob.y + h - 1)), d = Math.hypot(dx, dy);
+        if (d < bd) { bd = d; best = ob.f; }
+    }
+    return best ? `${titleCase(prettyObj(best))} (inside)` : name;
+}
 // Ladders, holes and stairs in the saved map objects that nobody has walked through yet: best guess at where they go
 // (the layer under this map, or the one above if we're underground). Shown dashed and labelled as a guess.
 const ENTRANCE_RE = /ladder|hole|stair|entrance|enterance|trapdoor|manhole|cave_door|mine_door/;
@@ -1324,7 +1339,7 @@ function drawDoors(scene) {
             if (!inView(cx - 1, cy - 1, 2, 2)) continue;
             const [x, y] = toScreen(cx, cy), kind = doorKind(l.a, l.b);
             icon(x, y, kind, false, true);
-            if (labels) label(x, y, DOOR_ARROW[kind] + ' ' + destName(l.b), false);
+            if (labels) label(x, y, DOOR_ARROW[kind] + ' ' + doorName(l), false);
             doorHits.push({ x0: x - r - 4, y0: y - r - 4, x1: x + r + 4, y1: y + r + 4, l });
         }
         // entrances in the saved objects that no known door starts from (yet)
@@ -1418,7 +1433,7 @@ function tipHtml(t) {
     if (t.kind === 'door') {
         if (t.l.guess) return t.l.b ? `<div class="tip-h"><b>${DOOR_ARROW[doorKind(t.l.a, t.l.b)]} probably ${esc(destName(t.l.b))}</b></div><div class="tip-k">${esc(titleCase(prettyObj(t.l.ob)))} · nobody has walked through it with the script yet · click to look</div>`
             : `<div class="tip-h"><b>${esc(titleCase(prettyObj(t.l.ob)))}</b></div><div class="tip-k">not explored yet: walk through it with the script to map it</div>`;
-        return `<div class="tip-h"><b>${DOOR_ARROW[doorKind(t.l.a, t.l.b)]} ${esc(destName(t.l.b))}</b></div><div class="tip-k">found by players · click to go there</div>`;
+        return `<div class="tip-h"><b>${DOOR_ARROW[doorKind(t.l.a, t.l.b)]} ${esc(doorName(t.l))}</b></div><div class="tip-k">found by players · click to go there</div>`;
     }
     return '';
 }

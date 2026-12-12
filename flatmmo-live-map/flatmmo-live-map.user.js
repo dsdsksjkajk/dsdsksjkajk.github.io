@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.13.0
+// @version      4.13.1
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -19,7 +19,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.13.0';
+    const VERSION = '4.13.1';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -31,7 +31,7 @@
     const SEND_EVERY_MS = 200;     // fastest send rate while moving (5 per second)
     const HEARTBEAT_MS = 20000;    // while standing still, one update every 20 s so the map knows you're online
     const HEAT_EVERY_MS = 30000;   // save "where I've been today" at most every 30 s
-    const SCENE_EVERY_MS = 1000;   // NPCs and other players on your map: at most once a second
+    const SCENE_EVERY_MS = 700;    // NPCs and other players on your map: at most every 0.7 s (smoother for runners)
     const OBJECTS_EVERY_MS = 10000; // trees, rocks, ladders… on your map: at most every 10 s, only when they change
     const RT_KEY = 'dsLiveMap_fb_rt', PAUSE_KEY = 'dsLiveMap_paused', HEAT_KEY = 'dsLiveMap_heat';
     const CLEAN_KEY = 'dsLiveMap_cleaned', HEATLOG_KEY = 'dsLiveMap_heatlog', DOORS_KEY = 'dsLiveMap_doors';
