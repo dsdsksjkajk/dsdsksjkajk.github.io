@@ -156,6 +156,19 @@ function zoneName(z) {
     if (best) return best[0].replace(/\s*\(.*\)$/, '');
     return z.suffix.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
+// which surface area a place is entered from ("Everbrook", "Frostvale"…), for grouping the view menu
+function placeGroup(z) {
+    const counts = new Map();
+    for (const m of z.maps) {
+        const p = parentMap(m); if (!p) continue;
+        let a = areaByMap.get(p);
+        if (!a) { const q = gridXY(p); let bd = Infinity;
+            for (const g of gridMaps) { const n = areaByMap.get(g); if (!n) continue; const r = gridXY(g), d = Math.max(Math.abs(q[0] - r[0]), Math.abs(q[1] - r[1])); if (d < bd && d <= 2) { bd = d; a = n; } } }
+        if (a) { a = a.replace(/^Town:\s*/, '').replace(/\s*\(.*\)$/, ''); counts.set(a, (counts.get(a) || 0) + 1); }
+    }
+    const best = [...counts].sort((x, y) => y[1] - x[1])[0];
+    return best ? best[0] : 'Elsewhere';
+}
 function addGridMaps(list) {
     let added = false;
     for (const m of list) if (GRID_RE.test(m) && !gridMaps.has(m)) { gridMaps.add(m); getMapImage(m); added = true; }
@@ -2145,7 +2158,76 @@ function renderRegions() {
     const here = sel && sel.space === viewSpace ? placeName(sel.data) : destName(viewSpace);
     const html = (known ? '' : `<option value="" selected>${esc(here)}</option>`) + opts.join('');
     if (regionSel.dataset.html !== html) { regionSel.innerHTML = html; regionSel.dataset.html = html; }
+    // the compact menu that replaces the long dropdown: surface areas, underground layers as small buttons, places as a grid
+    const cur = regionSel.selectedOptions[0];
+    viewBtn.textContent = (cur ? cur.textContent : 'Surface').replace(/^Town:\s*/, '');
+    const nice = s => String(s).replace(/^Town:\s*/, '');
+    const menu = {
+        surface: regions.map(r => ({ id: r.id, label: regions.length > 1 ? regionName(r) : 'Surface', n: count(p => p.space === r.id || (!isArea(p.space) && regionNear(parentMap(p.data.map)) === r.id)) })),
+        under: layersKnown().map(L => { const m = /^(\d+)\s*(.*)$/.exec(L) || [, L, '']; return { id: 'U:' + L, label: m[2] ? titleCase(m[2]) + ' ' + m[1] : m[1], title: layerLabel(L), n: count(p => p.space === 'U:' + L) }; }),
+        places: [...zones].sort((p, q) => nice(zoneName(p)).localeCompare(nice(zoneName(q)))).map(z => ({ id: z.id, label: nice(zoneName(z)), group: placeGroup(z), n: count(p => p.space === z.id) })),
+    };
+    const seenLabel = {};   // two areas with the same name: "Volcano", "Volcano 2"
+    for (const it of menu.places) { seenLabel[it.label] = (seenLabel[it.label] || 0) + 1; if (seenLabel[it.label] > 1) it.label += ' ' + seenLabel[it.label]; }
+    const sig = JSON.stringify(menu) + viewSpace;
+    if (sig !== viewMenu.dataset.sig) { viewMenu.dataset.sig = sig; viewMenuData = menu; if (!viewMenu.hidden) drawViewMenu(); }
 }
+const viewBtn = $('viewBtn'), viewMenu = $('viewMenu');
+let viewMenuData = { surface: [], under: [], places: [] };
+const VM_OPEN_KEY = 'dsLiveMap_menuOpen';
+let vmOpen = (() => { try { return new Set(JSON.parse(localStorage.getItem(VM_OPEN_KEY) || '[]')); } catch { return new Set(); } })();
+function drawViewMenu() {
+    const q = (($('vmFilter') || {}).value || '').trim().toLowerCase();
+    const scroll = viewMenu.scrollTop;
+    const item = (it, cls) => `<button type="button" class="${cls}${it.id === viewSpace ? ' on' : ''}" data-view="${esc(it.id)}" title="${esc(it.title || it.label)}">${esc(it.label)}${it.n ? `<span class="vm-n">${it.n}</span>` : ''}</button>`;
+    const D = viewMenuData, all = [...D.surface, ...D.under, ...D.places];
+    let html = '';
+    // where people are right now, so you rarely need to dig
+    const busy = all.filter(it => it.n > 0 && !(D.surface.length === 1 && it === D.surface[0])).sort((x, y) => y.n - x.n);
+    if (busy.length && !q) html += `<div class="vm-s">Players now</div><div class="vm-chips">${busy.slice(0, 8).map(it => item(it, 'vm-chip vm-busy')).join('')}</div>`;
+    html += `<div class="vm-s">Surface</div><div class="${D.surface.length > 3 ? 'vm-grid' : 'vm-list'}">${D.surface.map(it => item(it, D.surface.length > 3 ? 'vm-cell' : 'vm-row')).join('')}</div>`;
+    if (D.under.length) html += `<div class="vm-s">Underground</div><div class="vm-chips">${D.under.map(it => item(it, 'vm-chip')).join('')}</div>`;
+    if (D.places.length) {
+        html += `<div class="vm-s">Places <span class="vm-total">${D.places.length}</span>${D.places.length > 8 ? `<input id="vmFilter" placeholder="filter places…" autocomplete="off" spellcheck="false" value="${esc(q)}">` : ''}</div>`;
+        if (q) {
+            const hits = D.places.filter(it => it.label.toLowerCase().includes(q) || it.group.toLowerCase().includes(q));
+            html += `<div class="vm-grid">${hits.map(it => item(it, 'vm-cell')).join('') || '<span class="vm-none">no match</span>'}</div>`;
+        } else if (D.places.length <= 12) {
+            html += `<div class="vm-grid">${D.places.map(it => item(it, 'vm-cell')).join('')}</div>`;
+        } else {
+            // folded groups by the surface area they're in; the one you're looking at opens by itself
+            const groups = new Map();
+            for (const it of D.places) { if (!groups.has(it.group)) groups.set(it.group, []); groups.get(it.group).push(it); }
+            const names = [...groups.keys()].sort((x, y) => (x === 'Elsewhere') - (y === 'Elsewhere') || x.localeCompare(y));
+            for (const g of names) {
+                const list = groups.get(g).sort((x, y) => (y.n > 0) - (x.n > 0) || x.label.localeCompare(y.label));
+                const open = vmOpen.has(g) || list.some(it => it.id === viewSpace);
+                const n = list.reduce((s, it) => s + it.n, 0);
+                html += `<button type="button" class="vm-g${open ? ' open' : ''}" data-group="${esc(g)}"><span>${esc(g)}</span><span class="vm-gc">${list.length}</span>${n ? `<span class="vm-n">${n}</span>` : ''}</button>`;
+                if (open) html += `<div class="vm-grid vm-sub">${list.map(it => item(it, 'vm-cell')).join('')}</div>`;
+            }
+        }
+    }
+    viewMenu.innerHTML = html;
+    viewMenu.scrollTop = scroll;
+    const f = $('vmFilter'); if (f) { f.oninput = () => { drawViewMenu(); const g = $('vmFilter'); g.focus(); g.setSelectionRange(g.value.length, g.value.length); }; }
+}
+viewBtn.onclick = e => {
+    e.stopPropagation(); viewMenu.hidden = !viewMenu.hidden;
+    if (!viewMenu.hidden) { drawViewMenu(); const f = $('vmFilter'); if (f && matchMedia('(hover: hover)').matches) f.focus(); }
+};
+viewMenu.addEventListener('click', e => {
+    e.stopPropagation();
+    const g = e.target.closest('[data-group]');
+    if (g) { const k = g.dataset.group; vmOpen.has(k) ? vmOpen.delete(k) : vmOpen.add(k); try { localStorage.setItem(VM_OPEN_KEY, JSON.stringify([...vmOpen])); } catch {} drawViewMenu(); return; }
+    const b = e.target.closest('[data-view]'); if (!b) return;
+    viewRegion = b.dataset.view; stopFollow(); fittedFor = null; viewMenu.hidden = true; renderRegions();
+});
+document.addEventListener('click', () => { viewMenu.hidden = true; });
+addEventListener('keydown', e => {
+    if (e.key === 'Escape') viewMenu.hidden = true;
+    if (e.key === 'Enter' && e.target.id === 'vmFilter') { const b = viewMenu.querySelector('.vm-grid [data-view]'); if (b) b.click(); }
+});
 setInterval(renderRegions, 500);
 $('collapse').onclick = () => {
     const box = $('info'); box.classList.toggle('collapsed');

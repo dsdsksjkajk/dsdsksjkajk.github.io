@@ -135,6 +135,32 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
 #editPanel .chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:3px 4px 3px 9px;font:500 11.5px 'JetBrains Mono',monospace;margin:0 4px 4px 0}
 #editPanel .chip button{border:0;padding:0 4px}
 #editPanel:not([hidden]) ~ #toasts{right:340px}
+#viewBtn{max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:26px!important;position:relative}
+#viewBtn::after{content:'';position:absolute;right:11px;top:50%;width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-70%) rotate(45deg)}
+#viewMenu{left:50%;transform:translateX(-50%);bottom:calc(66px + env(safe-area-inset-bottom,0px));width:330px;max-height:62vh;overflow:auto;padding:10px 12px 12px;z-index:7}
+#viewMenu .vm-s{display:flex;align-items:center;gap:8px;font:600 10px/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:10px 2px 6px}
+#viewMenu .vm-s:first-child{margin-top:2px}
+#viewMenu .vm-s input{flex:1;min-width:0;text-transform:none;letter-spacing:0;padding:5px 9px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:500 11.5px/1 'JetBrains Mono',monospace;outline:none}
+#viewMenu .vm-s input:focus{border-color:var(--accent)}
+#viewMenu button{background:none;border:1px solid var(--line);border-radius:8px;color:var(--text);cursor:pointer;font:500 12px/1.2 Inter,sans-serif;text-align:left;padding:7px 9px;display:flex;align-items:center;gap:6px;min-width:0}
+#viewMenu button:hover{border-color:var(--accent);color:var(--accent)}
+#viewMenu button.on{border-color:var(--accent);background:rgba(232,163,61,.12);color:var(--accent)}
+#viewMenu .vm-list{display:flex;flex-direction:column;gap:5px}
+#viewMenu .vm-chips{display:flex;flex-wrap:wrap;gap:5px}
+#viewMenu .vm-chip{justify-content:center;min-width:38px;padding:7px 10px}
+#viewMenu .vm-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+#viewMenu .vm-cell{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block!important}
+#viewMenu .vm-n{margin-left:auto;font:600 10.5px/1 'JetBrains Mono',monospace;color:var(--good)}
+#viewMenu .vm-cell .vm-n{margin-left:6px}
+#viewMenu .vm-none{color:var(--muted);font-size:12px}
+#viewMenu .vm-total{font-weight:500;opacity:.7}
+#viewMenu button.vm-g{width:100%;margin-top:4px;padding:6px 9px;background:var(--bg);font-weight:600;border-color:transparent}
+#viewMenu button.vm-g::before{content:'';width:5px;height:5px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);margin:0 4px 0 1px;transition:transform .15s}
+#viewMenu button.vm-g.open::before{transform:rotate(45deg)}
+#viewMenu .vm-gc{color:var(--muted);font:500 10.5px/1 'JetBrains Mono',monospace;margin-left:auto}
+#viewMenu .vm-g .vm-n{margin-left:8px}
+#viewMenu .vm-sub{margin:5px 0 4px 10px}
+#viewMenu .vm-busy{border-color:rgba(110,200,120,.45)}
 #routePanel{left:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px));width:300px;max-height:45vh;overflow:auto;padding:12px 14px;z-index:5}
 #routePanel .al-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:8px}
 #routePanel .al-h button{background:none;border:0;color:var(--muted);font:600 17px/1 Inter,sans-serif;cursor:pointer}
@@ -187,6 +213,7 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   #controls{left:14px;right:14px;justify-content:center;flex-wrap:wrap}
   #controls select{order:-1;flex-basis:100%;max-width:none}
   #controls button{padding:8px 12px}
+  #viewMenu{left:14px;right:14px;width:auto;transform:none;bottom:calc(130px + env(safe-area-inset-bottom,0px))}
   #routePanel{right:14px;width:auto;bottom:calc(130px + env(safe-area-inset-bottom,0px));max-height:35vh}
   #sightPanel{left:14px;right:14px;width:auto;bottom:calc(130px + env(safe-area-inset-bottom,0px))}
   #alerts{left:14px;right:14px;width:auto;bottom:calc(130px + env(safe-area-inset-bottom,0px))}
@@ -225,6 +252,7 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <div id="editBody"></div>
   <div id="editHidden"></div>
 </div>
+<div id="viewMenu" class="panel" hidden></div>
 <div id="toasts" aria-live="polite"></div>
 <div id="routePanel" class="panel" hidden>
   <div class="al-h"><b id="routeTitle">Route</b><button type="button" id="routeClose" aria-label="Clear route">×</button></div>
@@ -257,7 +285,8 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
 <div id="controls" class="panel">
   <button id="zoomOut" type="button" aria-label="Zoom out">−</button>
   <button id="zoomIn" type="button" aria-label="Zoom in">+</button>
-  <select id="region" title="Jump to another part of the world"></select>
+  <select id="region" title="Jump to another part of the world" hidden></select>
+  <button id="viewBtn" type="button" title="Jump to another part of the world">Surface</button>
   <button id="fitMap" type="button" title="Zoom to the selected player's map">map</button>
   <button id="fitWorld" type="button" title="Show the whole overworld">world</button>
   <button id="trails" type="button" title="Trails: everyone (followed player highlighted), only the followed player, or none">trails · all</button>
@@ -268,7 +297,7 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <button id="alertsBtn" type="button" title="Alerts: friends coming online, players arriving at places">alerts</button>
 </div>
 
-<script src="config.js?v=46"></script>
-<script type="module" src="app.js?v=46"></script>
+<script src="config.js?v=48"></script>
+<script type="module" src="app.js?v=48"></script>
 </body>
 </html>
