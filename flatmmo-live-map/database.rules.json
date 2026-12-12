@@ -281,6 +281,43 @@
           }
         }
       }
+    },
+    "layout": {
+      ".read": true,
+      "moves": {
+        "$map": {
+          ".validate": "$map.matches(/^m[0-9]{1,5}_[0-9]{1,5}(_[A-Za-z0-9_]{1,40})?$/) && newData.hasChildren(['dx', 'dy'])",
+          "dx": {
+            ".validate": "newData.isNumber() && newData.val() >= -500 && newData.val() <= 500"
+          },
+          "dy": {
+            ".validate": "newData.isNumber() && newData.val() >= -500 && newData.val() <= 500"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "names": {
+        "$map": {
+          ".validate": "$map.matches(/^m[0-9]{1,5}_[0-9]{1,5}(_[A-Za-z0-9_]{1,40})?$/) && newData.isString() && newData.val().length >= 1 && newData.val().length <= 40"
+        }
+      },
+      "hidden": {
+        "$map": {
+          ".validate": "$map.matches(/^m[0-9]{1,5}_[0-9]{1,5}(_[A-Za-z0-9_]{1,40})?$/) && newData.isBoolean()"
+        }
+      },
+      "doors": {
+        "$a": {
+          "$b": {
+            ".validate": "$a.matches(/^m[0-9]{1,5}_[0-9]{1,5}(_[A-Za-z0-9_]{1,40})?$/) && $b.matches(/^m[0-9]{1,5}_[0-9]{1,5}(_[A-Za-z0-9_]{1,40})?$/) && newData.isString() && newData.val().matches(/^-?[0-9]{1,3}[|]-?[0-9]{1,3}[|]-?[0-9]{1,3}[|]-?[0-9]{1,3}$/)"
+          }
+        }
+      },
+      "$other": {
+        ".validate": false
+      }
     }
   }
 }

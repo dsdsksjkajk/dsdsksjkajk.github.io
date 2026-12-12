@@ -36,12 +36,17 @@ function gridXY(map, base, noCorr) {
         const c = corrections.get(map) || (suffix && corrections.get(`m${m[1]}_${m[2]}`));
         if (c) { gx += c[0]; gy += c[1]; }
     }
+    if (!base && layoutMoves.size) {   // moved by hand on the map (admin edit mode); rooms and caves follow their map
+        const mv = layoutMoves.get(map) || (suffix && layoutMoves.get(`m${m[1]}_${m[2]}`));
+        if (mv) { gx += mv[0]; gy += mv[1]; }
+    }
     return [gx, gy];
 }
 // ---------- Joins learned from players walking off one map edge onto another (see "Doors" below) ----------
 // Blocks of maps that nobody put in config "shifts" get moved next to the block they were walked to from.
 let doorLinks = [];          // doors players walked through: [{ a, b, fx, fy, tx, ty, voters, n, edge }]
 let learnedSig = '';
+let layoutMoves = new Map(), layoutNames = new Map(), layoutHidden = new Set(), layoutDoors = {}, lastLinksVal = null;   // admin edits (layout/)
 let corrections = new Map();   // map -> [dx, dy]: moved because walks across its edges disagreed with where it was
 let correctionSig = '';
 let learnedBase = new Map();    // "gx,gy" of every surface map (after config shifts) -> [dx, dy] or null
@@ -157,7 +162,7 @@ function addGridMaps(list) {
     if (added) { computeLearned(); computeCorrections(); rebuildRegions(); }
 }
 function rebuildRegions() {
-    const list = [...gridMaps].sort();
+    const list = [...gridMaps].filter(m => !layoutHidden.has(m)).sort();
     const xy = gridXY;
     const parent = new Map(list.map(m => [m, m]));
     const find = m => { while (parent.get(m) !== m) m = parent.get(m); return m; };
@@ -357,7 +362,7 @@ function activity(raw) {
     return a.replace(/_/g, ' ');
 }
 
-const placeName = d => PLACE_NAMES[d.map] || d.area || (PLACES.find(q => q.map === d.map) || {}).name || areaByMap.get(d.map) || (parentMap(d.map) && areaByMap.get(parentMap(d.map)) ? areaByMap.get(parentMap(d.map)) + ' (inside)' : d.map || '?');
+const placeName = d => layoutNames.get(d.map) || PLACE_NAMES[d.map] || d.area || (PLACES.find(q => q.map === d.map) || {}).name || areaByMap.get(d.map) || (parentMap(d.map) && areaByMap.get(parentMap(d.map)) ? areaByMap.get(parentMap(d.map)) + ' (inside)' : d.map || '?');
 
 const keyFor = n => String(n).replace(/[.#$\[\]\/]/g, '_').slice(0, 60);
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -495,6 +500,7 @@ function prettyObj(f) {
 }
 const tagsFor = f => CATEGORIES.filter(([re]) => re.test(f)).map(([, t]) => t).join(' ');
 function placeLabel(map) {
+    if (layoutNames.has(map)) return layoutNames.get(map);
     if (areaByMap.get(map)) return areaByMap.get(map);
     const own = destName(map);
     if (own !== map) return own;
@@ -609,6 +615,9 @@ addGridMaps(WORLD.maps);   // all known maps together are only ~1 MB
 const mapsIn = space => (regionById(space) || { maps: [] }).maps;
 // the maps that make up a multi-map view, with where each one goes
 function placedMaps(space) {
+    return placedMapsAll(space).filter(q => !layoutHidden.has(q.map));
+}
+function placedMapsAll(space) {
     if (isRegion(space)) return mapsIn(space).map(m => ({ map: m, o: gridOffset(m) }));
     if (isLayer(space)) return [...knownUnder].filter(m => 'U:' + layerOf(m) === space && parentMap(m)).map(m => ({ map: m, o: placeOffset(m) }));
     if (isZone(space)) { const z = zones.find(q => q.id === space); return z ? z.maps.map(m => ({ map: m, o: placeOffset(m) })) : []; }
@@ -733,7 +742,7 @@ function frame() {
     for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayer(p, false, now, sprites, key);
     if (sel && sel.space === viewSpace) drawPlayer(sel, true, now, sprites, selected);
     if (sprites) drawObjects(scene, 'upper');
-    for (const step of [drawDirections, () => drawRespawns(scene), () => drawDoors(scene), drawSightings, drawHighlight]) { ctx.save(); step(); ctx.restore(); }
+    for (const step of [() => drawEdit(scene), drawDirections, () => drawRespawns(scene), () => drawDoors(scene), drawSightings, drawHighlight]) { ctx.save(); step(); ctx.restore(); }
     const tags = [];
     for (const [key, p] of players) if (p.space === viewSpace) { const t = playerTag(p, key === selected, sprites, key); if (t) tags.push(t); }
     if (sprites) tags.push(...nearbyTags(scene));
@@ -1080,10 +1089,11 @@ function openCrowd(hit, x, y) {
 const tagAt = (x, y) => tagHits.find(q => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1);
 function tapAt(x, y) {
     if (cardOpen) closeCard();
+    if (editMode) return editTap(x, y);
     const hit = tagAt(x, y);
     if (!hit) {
         closeCrowd();
-        const door = doorAt(x, y); if (door) return goThrough(door);
+        const door = doorAt(x, y); if (door) return openDoorCard(door, x, y);
         const h = hoverAt(x, y); if (!h) return closeCard();
         if (h.t.kind === 'npc' || h.t.kind === 'obj') return openCard(h.t, x, y);   // monsters, NPCs, resources: wiki + route
         if (touchTap) showTip(h.t, x, y, 4000);          // phones: a tap shows the card for a few seconds
@@ -1166,7 +1176,12 @@ function parseLinks(val) {
     return out;
 }
 function setLinks(val) {
+    lastLinksVal = val;
     doorLinks = parseLinks(val);
+    for (const [a, bs] of Object.entries(layoutDoors || {})) for (const [b, str] of Object.entries(bs || {})) {   // doors added by hand
+        const [fx, fy, tx, ty] = String(str).split('|').map(Number);
+        if ([fx, fy, tx, ty].every(Number.isFinite)) { doorLinks = doorLinks.filter(l => !(l.a === a && l.b === b)); const l = { a, b, fx, fy, tx, ty, voters: 99, n: 99, admin: true }; l.edge = edgeDir(l); doorLinks.push(l); }
+    }
     for (const l of doorLinks) for (const m of [l.a, l.b]) if (GRID_RE.test(m) && !gridMaps.has(m)) learnMap(m);
     const moved = computeLearned(), fixed = computeCorrections();
     if (moved || fixed) rebuildRegions();
@@ -1199,7 +1214,7 @@ function computeCorrections() {
         const ranked = [...votes].sort((p, q) => q[1] - p[1]);
         if (!ranked.length || ranked[0][1] < 2 || (ranked[1] && ranked[1][1] === ranked[0][1])) continue;   // no clear majority
         const [tx, ty] = ranked[0][0].split(',').map(Number);
-        for (const [m, [rx, ry]] of rel) { const p = pos(m); if (p && (p[0] !== rx + tx || p[1] !== ry + ty)) next.set(m, [rx + tx - p[0], ry + ty - p[1]]); }
+        for (const [m, [rx, ry]] of rel) { const p = pos(m); if (p && !layoutMoves.has(m) && (p[0] !== rx + tx || p[1] !== ry + ty)) next.set(m, [rx + tx - p[0], ry + ty - p[1]]); }   // hand-placed maps stay put
     }
     // only move into empty spots (a map already sitting there, and not moving itself, wins)
     const all = [...gridMaps, ...knownUnder, ...zones.flatMap(z => z.maps)];
@@ -1260,6 +1275,7 @@ function computeLearned() {
 }
 const doorInto = map => doorLinks.find(l => l.b === map && !l.edge && gridOffset(l.a));
 function destName(map) {
+    if (layoutNames.has(map)) return layoutNames.get(map);
     if (PLACE_NAMES[map]) return PLACE_NAMES[map];
     const suffix = suffixOf(map);
     if (suffix && ROOM_RE.test(suffix)) { const w = whereInside(map); return w[0].toUpperCase() + w.slice(1); }
@@ -1305,61 +1321,62 @@ function guessWhere(map, obj = '') {
     const down = at(L + 1), up = L > 0 ? (L === 1 ? [P] : at(L - 1)) : [];
     return (L > 0 ? up[0] || down[0] : down[0]) || null;
 }
-let doorHits = [], doorTipShown = false;
+let doorHits = [], doorTipShown = false, doorHover = null;
+// Where a door really is on its map. If the way back out is known, that's where the game puts you outside: right at
+// the door, and the same for everyone. Otherwise the spot the walk was heading for.
+function doorSpot(l) {
+    const back = !l.guess && doorLinks.find(r => r.a === l.b && r.b === l.a && !r.edge);
+    return back ? [back.tx, back.ty] : [l.fx, l.fy];
+}
+// Doors aren't drawn: their spot is just clickable. Pointing at one outlines it; clicking opens a card with a button.
 function drawDoors(scene) {
     doorHits = [];
     if (cam.zoom < 7) return;
-    const now = performance.now(), r = Math.max(7, Math.min(15, cam.zoom * 0.24)), labels = cam.zoom >= 14;
-    const icon = (x, y, kind, guess, pulse) => {
-        if (pulse) { const k = (now % 2200) / 2200; ctx.strokeStyle = ACCENT; ctx.globalAlpha = .55 * (1 - k); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, r + k * 12, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1; }
-        ctx.fillStyle = 'rgba(14,16,19,.86)'; ctx.strokeStyle = ACCENT; ctx.lineWidth = 2;
-        if (guess) ctx.setLineDash([3, 3]);
-        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
-        ctx.lineWidth = 1.8;
-        if (kind === 'down' || kind === 'up') {   // a little ladder
-            const w = r * .38, h = r * .62;
-            ctx.beginPath(); ctx.moveTo(x - w, y - h); ctx.lineTo(x - w, y + h); ctx.moveTo(x + w, y - h); ctx.lineTo(x + w, y + h);
-            for (let i = -1; i <= 1; i++) { ctx.moveTo(x - w, y + i * h * .55); ctx.lineTo(x + w, y + i * h * .55); }
-            ctx.stroke();
-        } else {   // a doorway
-            ctx.beginPath(); ctx.moveTo(x - r * .45, y + r * .45); ctx.lineTo(x - r * .45, y - r * .2); ctx.arc(x, y - r * .2, r * .45, Math.PI, 0); ctx.lineTo(x + r * .45, y + r * .45); ctx.stroke();
-        }
-    };
-    const label = (x, y, t, guess) => {
-        ctx.font = SUB_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-        const w = ctx.measureText(t).width + 10;
-        ctx.fillStyle = 'rgba(14,16,19,.86)'; roundRect(x - w / 2, y + r + 3, w, 16, 5); ctx.fill();
-        ctx.fillStyle = guess ? '#C9CDD6' : ACCENT; ctx.fillText(t, x, y + r + 5);
-    };
+    const seen = new Set();
     for (const { map, o } of scene) {
         if (!o) continue;
         const known = doorLinks.filter(l => l.a === map && !l.edge);
+        const spots = [];
         for (const l of known) {
-            const cx = o.x + l.fx + .5, cy = o.y + l.fy + .5;
-            if (!inView(cx - 1, cy - 1, 2, 2)) continue;
-            const [x, y] = toScreen(cx, cy), kind = doorKind(l.a, l.b);
-            icon(x, y, kind, false, true);
-            if (labels) label(x, y, DOOR_ARROW[kind] + ' ' + doorName(l), false);
-            doorHits.push({ x0: x - r - 4, y0: y - r - 4, x1: x + r + 4, y1: y + r + 4, l });
+            const [fx, fy] = doorSpot(l), id = l.b + '|' + fx + ',' + fy;
+            if (seen.has(map + id)) continue; seen.add(map + id);
+            spots.push({ l, fx, fy, w: 1, h: 1 });
         }
-        // entrances in the saved objects that no known door starts from (yet)
-        for (const ob of objectsByMap.get(map) || []) {
-            if (!ENTRANCE_RE.test(ob.f) || known.some(l => Math.abs(l.fx - ob.x) <= 2 && Math.abs(l.fy - ob.y) <= 2)) continue;
+        for (const ob of objectsByMap.get(map) || []) {   // ladders / holes / stairs nobody has mapped yet
+            if (!ENTRANCE_RE.test(ob.f) || known.some(l => { const [fx, fy] = doorSpot(l); return Math.abs(fx - ob.x) <= 2 && Math.abs(fy - ob.y) <= 2; })) continue;
             const im = img(`${IMG_BASE}objects/${ob.f}1_lower.png`);
             const w = im ? im.naturalWidth / PX_PER_TILE : 1, h = im ? im.naturalHeight / PX_PER_TILE : 1;
-            const cx = o.x + ob.x + w / 2, cy = o.y + ob.y + h / 2;
-            if (!inView(cx - 1, cy - 1, 2, 2)) continue;
-            const to = guessWhere(map, ob.f), [x, y] = toScreen(cx, cy), kind = to ? doorKind(map, to) : (/ladder|hole|stair/.test(ob.f) ? 'down' : 'door');
-            icon(x, y, kind, true, false);
-            if (labels) label(x, y, to ? `${DOOR_ARROW[kind]} ${destName(to)}?` : 'not explored yet', true);
-            const l = { a: map, b: to, fx: ob.x, fy: ob.y, tx: WORLD.mapW / 2, ty: WORLD.mapH / 2, guess: true, ob: ob.f };
-            doorHits.push({ x0: x - r - 4, y0: y - r - 4, x1: x + r + 4, y1: y + r + 4, l });
+            spots.push({ l: { a: map, b: guessWhere(map, ob.f), fx: ob.x, fy: ob.y, tx: WORLD.mapW / 2, ty: WORLD.mapH / 2, guess: true, ob: ob.f }, fx: ob.x, fy: ob.y, w, h });
+        }
+        for (const q of spots) {
+            if (!inView(o.x + q.fx - 1, o.y + q.fy - 1, q.w + 2, q.h + 2)) continue;
+            const [x0, y0] = toScreen(o.x + q.fx - .25, o.y + q.fy - .25), [x1, y1] = toScreen(o.x + q.fx + q.w + .25, o.y + q.fy + q.h + .25);
+            doorHits.push({ x0, y0, x1, y1, l: q.l });
+            if (doorHover && doorHover.a === q.l.a && doorHover.fx === q.l.fx && doorHover.fy === q.l.fy && doorHover.b === q.l.b) {
+                ctx.strokeStyle = ACCENT; ctx.lineWidth = 2; ctx.setLineDash(q.l.guess ? [4, 4] : []);
+                roundRect(x0, y0, x1 - x0, y1 - y0, 6); ctx.stroke(); ctx.setLineDash([]);
+            }
         }
     }
     if (doorHits.length && !doorTipShown) {   // first time doors are on screen: say they can be clicked
         doorTipShown = true;
-        try { if (!localStorage.getItem('dsLiveMap_doorTip')) { localStorage.setItem('dsLiveMap_doorTip', '1'); setTimeout(() => alertNow('Tip: doors and ladders are clickable', 'Click one on the map to look inside or go down. "← back" brings you back.', null, true, 12000), 600); } } catch (e) { /* fine */ }
+        try { if (!localStorage.getItem('dsLiveMap_doorTip2')) { localStorage.setItem('dsLiveMap_doorTip2', '1'); setTimeout(() => alertNow('Tip: doors and ladders are clickable', 'Click a door, ladder or cave entrance on the map to go inside. "← back" brings you back.', null, true, 12000), 600); } } catch (e) { /* fine */ }
     }
+}
+const DOOR_GO = { down: 'Go down', up: 'Go up', in: 'Go inside', out: 'Go outside', door: 'Go through' };
+function openDoorCard(l, x, y) {
+    const kind = l.b ? doorKind(l.a, l.b) : 'door';
+    const title = l.guess ? (l.b ? `${DOOR_ARROW[kind]} probably ${destName(l.b)}` : titleCase(prettyObj(l.ob))) : `${DOOR_ARROW[kind]} ${doorName(l)}`;
+    const note = l.guess ? (l.b ? 'Nobody has walked through it with the script yet, so this is a guess.' : 'Not explored yet: walk through it with the script to map it.') : 'Found by players walking through it.';
+    cardOpen = { kind: 'door', l };
+    tipEl.innerHTML = `<div class="tip-h"><b>${esc(title)}</b></div><div class="tip-k">${esc(note)}</div>
+        <div class="tip-a">${l.b ? `<button type="button" data-go>${esc(DOOR_GO[kind])}${l.guess ? '?' : ''} →</button>` : ''}<button type="button" data-r>route here</button></div>
+        ${editMode && !l.guess ? '<div class="tip-a"><button type="button" data-del style="color:var(--bad)">delete door</button></div>' : ''}`;
+    tipEl.classList.add('card'); tipEl.hidden = false; placeTip(x, y);
+    const go = tipEl.querySelector('[data-go]'); if (go) go.onclick = () => { closeCard(); goThrough(l); };
+    const del = tipEl.querySelector('[data-del]');
+    if (del) del.onclick = () => { if (!confirm(`Delete the door ${l.a} → ${l.b}?`)) return; closeCard(); saveLayout({ [`world/links/${keyFor(l.a)}/${keyFor(l.b)}`]: null, [`layout/doors/${keyFor(l.a)}/${keyFor(l.b)}`]: null }, 'Door deleted'); };
+    tipEl.querySelector('[data-r]').onclick = () => { const [fx, fy] = l.guess ? [l.fx, l.fy] : doorSpot(l); routeTo({ kind: 'obj', name: title.replace(/^[^ ]+ /, ''), map: l.a, pts: [{ x: fx, y: fy }] }); closeCard(); };
 }
 const doorAt = (x, y) => (doorHits.find(q => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1) || {}).l;
 const backStack = [];
@@ -1433,7 +1450,7 @@ function tipHtml(t) {
     if (t.kind === 'door') {
         if (t.l.guess) return t.l.b ? `<div class="tip-h"><b>${DOOR_ARROW[doorKind(t.l.a, t.l.b)]} probably ${esc(destName(t.l.b))}</b></div><div class="tip-k">${esc(titleCase(prettyObj(t.l.ob)))} · nobody has walked through it with the script yet · click to look</div>`
             : `<div class="tip-h"><b>${esc(titleCase(prettyObj(t.l.ob)))}</b></div><div class="tip-k">not explored yet: walk through it with the script to map it</div>`;
-        return `<div class="tip-h"><b>${DOOR_ARROW[doorKind(t.l.a, t.l.b)]} ${esc(doorName(t.l))}</b></div><div class="tip-k">found by players · click to go there</div>`;
+        return `<div class="tip-h"><b>${DOOR_ARROW[doorKind(t.l.a, t.l.b)]} ${esc(doorName(t.l))}</b></div><div class="tip-k">click for a "${DOOR_GO[doorKind(t.l.a, t.l.b)]}" button</div>`;
     }
     return '';
 }
@@ -1451,7 +1468,7 @@ function updateTip() {
     let t = null, x = mouse.x, y = mouse.y;
     if (Date.now() < tipPinned) { t = tipPinnedTarget; [x, y] = tipPinnedXY; }
     else if (mouse.in && !drag && !pinch && crowd.hidden) {
-        const door = doorAt(mouse.x, mouse.y);
+        const door = !tagAt(mouse.x, mouse.y) && doorAt(mouse.x, mouse.y);   // name tags are on top, so they win
         if (door) t = { kind: 'door', l: door };
         else if (!tagAt(mouse.x, mouse.y)) { const h = hoverAt(mouse.x, mouse.y); t = h && h.t; }
     }
@@ -1921,6 +1938,130 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt
 addEventListener('appinstalled', () => { installPrompt = null; $('installApp').hidden = true; });
 $('installApp').onclick = async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; $('installApp').hidden = true; };
 
+
+// ---------- Admin: editing the map by hand ----------
+// layout/moves/<map> = { dx, dy } (map steps), layout/names/<map> = "Desert Temple", layout/hidden/<map> = true,
+// layout/doors/<from>/<to> = "fx|fy|tx|ty". Only admins can write these (rules); everyone sees them. On this page the
+// "edit" button appears only in a browser the admin page has confirmed as an admin (same login, same site).
+function setLayout(v) {
+    v = v || {};
+    layoutMoves = new Map(Object.entries(v.moves || {}).map(([k, q]) => [k, [+q.dx || 0, +q.dy || 0]]));
+    layoutNames = new Map(Object.entries(v.names || {}).map(([k, q]) => [k, String(q)]));
+    layoutHidden = new Set(Object.keys(v.hidden || {}).filter(k => v.hidden[k] === true));
+    layoutDoors = v.doors || {};
+    learnedCache.clear();
+    if (lastLinksVal !== null || Object.keys(layoutDoors).length) setLinks(lastLinksVal);
+    rebuildRegions();
+    queueMicrotask(() => { for (const p of players.values()) { const q = toSpace(p.data.map, p.data.x, p.data.y); p.from = { ...q }; p.to = { ...q }; p.disp = { ...q }; p.trail = []; } });
+    renderEdit();
+}
+let editMode = false, editSel = null, editStep = null, editHover = null;
+async function checkAdmin() {
+    let flag = null; try { flag = localStorage.getItem('dsLiveMap_admin'); } catch (e) { /* no storage */ }
+    if (!flag || !fb) return;
+    try {
+        const authMod = await import(`https://www.gstatic.com/firebasejs/${fb.V}/firebase-auth.js`);
+        const auth = authMod.getAuth(fb.app);
+        if (C.authEmulator) authMod.connectAuthEmulator(auth, C.authEmulator, { disableWarnings: true });
+        const user = await new Promise(res => { const off = authMod.onAuthStateChanged(auth, u => { off(); res(u); }); });
+        if (!user) return;
+        if ((await fb.get(fb.ref(fb.db, 'admins/' + user.uid))).val() === true) $('editBtn').hidden = false;
+    } catch (e) { /* not an admin here */ }
+}
+function mapAt(x, y) {
+    const wx = (x - W / 2) / cam.zoom + cam.x, wy = (y - H / 2) / cam.zoom + cam.y;
+    const scene = isArea(viewSpace) ? placedMaps(viewSpace) : [{ map: viewSpace, o: { x: 0, y: 0 } }];
+    for (let i = scene.length - 1; i >= 0; i--) {
+        const q = scene[i]; if (!q.o) continue;
+        const mi = getMapImage(q.map), w = mi.ok ? mi.w : WORLD.mapW, h = mi.ok ? mi.h : WORLD.mapH;
+        if (wx >= q.o.x && wx < q.o.x + w && wy >= q.o.y && wy < q.o.y + h) return { map: q.map, tx: Math.floor(wx - q.o.x), ty: Math.floor(wy - q.o.y), o: q.o, w, h };
+    }
+    return null;
+}
+async function saveLayout(updates, msg) {
+    try { await fb.update(fb.ref(fb.db), updates); alertNow(msg, 'Saved for everyone.', null, true, 3000); }
+    catch (e) { alertNow("Couldn't save", String(e.message || e), null, true, 6000); }
+}
+function blockOf(map) { const r = regions.find(q => q.id === regionOf.get(map)); return r ? r.maps : [map]; }
+function moveSel(dx, dy, block) {
+    if (!editSel) return;
+    const maps = block ? blockOf(editSel) : [editSel], up = {};
+    for (const m of maps) { const [cx, cy] = layoutMoves.get(m) || [0, 0], nx = cx + dx, ny = cy + dy; up[`layout/moves/${keyFor(m)}`] = nx || ny ? { dx: nx, dy: ny } : null; }
+    saveLayout(up, block ? `Moved ${maps.length} maps` : 'Moved ' + editSel);
+}
+function renderEdit() {
+    const el = $('editPanel');
+    if (!editMode) { el.hidden = true; return; }
+    el.hidden = false;
+    const hiddenList = [...layoutHidden].sort();
+    const step = editStep ? (editStep.kind === 'from' ? 'Adding a door: click the door spot on the selected map. (Esc cancels)'
+        : `Adding a door from (${editStep.fx}, ${editStep.fy}): now click where it comes out, on any map. Use the dropdown or doors to get there. (Esc cancels)`) : '';
+    if (!editSel) {
+        $('editBody').innerHTML = `<div class="al-k">Click a map to edit it.${step ? '<br>' + esc(step) : ''}</div>`;
+    } else {
+        const [mx, my] = layoutMoves.get(editSel) || [0, 0], n = blockOf(editSel).length;
+        $('editBody').innerHTML = `<div class="ed-id"><b>${esc(editSel)}</b> <span class="al-k">${esc(placeLabel(editSel))}${mx || my ? ` · moved ${mx}, ${my}` : ''}</span></div>
+            <form id="edName" class="al-add"><input id="edNameIn" placeholder="name shown on the map" maxlength="40" value="${esc(layoutNames.get(editSel) || '')}"><button type="submit">rename</button></form>
+            <div class="ed-row"><span class="al-k">move</span><button data-mv="-1,0">←</button><button data-mv="0,1">↑</button><button data-mv="0,-1">↓</button><button data-mv="1,0">→</button>
+              <label class="al-o" style="margin:0"><input type="checkbox" id="edBlock"> whole block (${n})</label></div>
+            <div class="ed-row"><button id="edDoor">add door from here</button><button id="edHide" class="danger">hide map</button><button id="edReset">reset</button></div>
+            ${step ? `<div class="ed-step">${esc(step)}</div>` : ''}
+            <div class="al-k" style="margin-top:6px">Arrow keys move the map (Shift: whole block). Click a door spot for "delete door".</div>`;
+        $('edName').onsubmit = e => { e.preventDefault(); const v = $('edNameIn').value.trim().slice(0, 40); saveLayout({ [`layout/names/${keyFor(editSel)}`]: v || null }, v ? 'Renamed' : 'Name removed'); };
+        for (const b of el.querySelectorAll('[data-mv]')) b.onclick = () => { const [dx, dy] = b.dataset.mv.split(',').map(Number); moveSel(dx, WORLD.yUp ? dy : -dy, $('edBlock').checked); };
+        $('edDoor').onclick = () => { editStep = { kind: 'from' }; renderEdit(); };
+        $('edHide').onclick = () => { if (confirm(`Hide ${editSel} from the map for everyone?`)) { saveLayout({ [`layout/hidden/${keyFor(editSel)}`]: true }, 'Hidden ' + editSel); editSel = null; } };
+        $('edReset').onclick = () => { if (confirm(`Undo your moves and name for ${editSel}?`)) saveLayout({ [`layout/moves/${keyFor(editSel)}`]: null, [`layout/names/${keyFor(editSel)}`]: null }, 'Reset ' + editSel); };
+    }
+    $('editHidden').innerHTML = hiddenList.length ? '<div class="al-s">Hidden maps</div>' + hiddenList.map(m => `<span class="chip">${esc(m)}<button type="button" data-unhide="${esc(m)}" title="Show again">×</button></span>`).join(' ') : '';
+    for (const b of el.querySelectorAll('[data-unhide]')) b.onclick = () => saveLayout({ [`layout/hidden/${keyFor(b.dataset.unhide)}`]: null }, 'Shown again');
+}
+function editTap(x, y) {
+    const hit = mapAt(x, y);
+    if (editStep && editStep.kind === 'from') {
+        if (!hit || hit.map !== editSel) { alertNow('Click on the selected map', 'The door has to start on ' + editSel + '.', null, true, 3000); return; }
+        editStep = { kind: 'to', a: hit.map, fx: hit.tx, fy: hit.ty }; renderEdit(); return;
+    }
+    if (editStep && editStep.kind === 'to') {
+        if (!hit) return;
+        if (hit.map === editStep.a) { alertNow('Pick another map', 'A door goes from one map to another.', null, true, 3000); return; }
+        const s = editStep; editStep = null;
+        saveLayout({ [`layout/doors/${keyFor(s.a)}/${keyFor(hit.map)}`]: `${s.fx}|${s.fy}|${hit.tx}|${hit.ty}` }, `Door added: ${placeLabel(s.a)} → ${placeLabel(hit.map)}`);
+        renderEdit(); return;
+    }
+    const door = doorAt(x, y); if (door && !door.guess) return openDoorCard(door, x, y);
+    editSel = hit ? hit.map : null; renderEdit();
+}
+function drawEdit(scene) {
+    if (!editMode) return;
+    const box = (map, dash, col, lw) => {
+        const q = scene.find(s => s.map === map); if (!q || !q.o) return;
+        const mi = getMapImage(map), w = mi.ok ? mi.w : WORLD.mapW, h = mi.ok ? mi.h : WORLD.mapH;
+        const [x0, y0] = toScreen(q.o.x, q.o.y), [x1, y1] = toScreen(q.o.x + w, q.o.y + h);
+        ctx.setLineDash(dash); ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.strokeRect(x0 + 1, y0 + 1, x1 - x0 - 2, y1 - y0 - 2); ctx.setLineDash([]);
+        if (dash.length === 0 && cam.zoom >= 3) { ctx.font = SUB_FONT; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; const t = map, tw = ctx.measureText(t).width + 10; ctx.fillStyle = 'rgba(14,16,19,.85)'; roundRect(x0 + 6, y0 + 6, tw, 16, 5); ctx.fill(); ctx.fillStyle = col; ctx.fillText(t, x0 + 11, y0 + 8); }
+    };
+    if (editHover && editHover !== editSel) box(editHover, [6, 5], 'rgba(232,163,61,.6)', 1.5);
+    if (editSel) box(editSel, [], ACCENT, 3);
+    if (editStep && editStep.kind === 'to') {   // where the new door starts
+        const q = scene.find(s => s.map === editStep.a);
+        if (q && q.o) { const [x, y] = toScreen(q.o.x + editStep.fx + .5, q.o.y + editStep.fy + .5); ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill(); }
+    }
+}
+$('editBtn').onclick = () => {
+    editMode = !editMode; editStep = null;
+    $('editBtn').classList.toggle('on', editMode);
+    if (editMode) stopFollow();
+    renderEdit();
+};
+$('editClose').onclick = () => { editMode = false; editStep = null; $('editBtn').classList.remove('on'); renderEdit(); };
+addEventListener('keydown', e => {
+    if (!editMode || /INPUT|TEXTAREA/.test((document.activeElement || {}).tagName || '')) return;
+    if (e.key === 'Escape' && editStep) { editStep = null; renderEdit(); return; }
+    const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+    if (k && editSel) { e.preventDefault(); moveSel(k[0], WORLD.yUp ? k[1] : -k[1], e.shiftKey); }
+});
+
 // ---------- Controls ----------
 function setZoom(z, cx = W / 2, cy = H / 2) {   // zoom around a screen point
     const nz = Math.max(0.4, Math.min(160, z));
@@ -1990,10 +2131,11 @@ canvas.addEventListener('pointerdown', e => {
     if (pointers.size === 1) { drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false }; canvas.classList.add('dragging'); }
     if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: cam.zoom }; drag = null; }
 });
-canvas.addEventListener('pointerleave', () => { mouse.in = false; });
+canvas.addEventListener('pointerleave', () => { mouse.in = false; doorHover = null; });
 canvas.addEventListener('pointermove', e => {
     if (e.pointerType === 'mouse') { mouse.x = e.clientX; mouse.y = e.clientY; mouse.in = true; }
-    if (!pointers.size) canvas.style.cursor = (tagAt(e.clientX, e.clientY) || doorAt(e.clientX, e.clientY) || (hoverAt(e.clientX, e.clientY) || {}).t?.kind === 'player') ? 'pointer' : '';
+    if (editMode && !pointers.size) { const h = mapAt(e.clientX, e.clientY); editHover = h ? h.map : null; }
+    if (!pointers.size) { doorHover = e.pointerType === 'mouse' ? doorAt(e.clientX, e.clientY) || null : null; canvas.style.cursor = (tagAt(e.clientX, e.clientY) || doorHover || (hoverAt(e.clientX, e.clientY) || {}).t?.kind === 'player') ? 'pointer' : ''; }
     if (!pointers.has(e.pointerId)) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pinch && pointers.size === 2) {
@@ -2037,8 +2179,8 @@ async function startFirebase() {
     const V = '10.12.2';
     const app = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`);
     const d = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-database.js`);
-    const db = d.getDatabase(app.initializeApp(FB));
-    fb = { db, ...d };
+    const fbApp = app.initializeApp(FB), db = d.getDatabase(fbApp);
+    fb = { db, app: fbApp, V, ...d };
 
     d.onValue(d.ref(db, '.info/serverTimeOffset'), s => { serverOffset = s.val() || 0; });
     d.onValue(d.ref(db, '.info/connected'), s => {
@@ -2059,12 +2201,14 @@ async function startFirebase() {
     d.onValue(d.ref(db, 'world/maps'), s => { for (const [k, v] of Object.entries(s.val() || {})) learnMap(k, v && v.area); });
     // doors and map joins players have walked through (only small: a few numbers per door)
     d.onValue(d.ref(db, 'world/links'), s => setLinks(s.val()));
+    d.onValue(d.ref(db, 'layout'), s => setLayout(s.val()));
     d.onValue(d.ref(db, 'world/respawnTimes'), s => setRespawnTimes(s.val()));
     d.onValue(d.ref(db, 'hidden'), s => { hiddenNames = new Set(Object.keys(s.val() || {}).map(k => k.toLowerCase())); for (const k of [...players.keys()]) if (hiddenNames.has(k.toLowerCase())) players.delete(k); });
     d.onValue(d.query(d.ref(db, 'world/sightings'), d.orderByChild('t'), d.startAt(Date.now() - SIGHT_KEEP_MS)), s => setSightings(s.val()));
     setInterval(syncSubs, 500);
     if (showHeat) startHeat();
     startSaver();
+    checkAdmin();
 }
 
 // ---------- Connection saver ----------

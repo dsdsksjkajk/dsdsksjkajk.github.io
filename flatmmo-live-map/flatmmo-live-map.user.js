@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.13.2
+// @version      4.14.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -19,7 +19,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.13.2';
+    const VERSION = '4.14.0';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -36,7 +36,7 @@
     const SCENE_EVERY_MS = 700;    // NPCs and other players on your map: at most every 0.7 s (smoother for runners)
     const OBJECTS_EVERY_MS = 10000; // trees, rocks, ladders… on your map: at most every 10 s, only when they change
     const RT_KEY = 'dsLiveMap_fb_rt', PAUSE_KEY = 'dsLiveMap_paused', HEAT_KEY = 'dsLiveMap_heat';
-    const CLEAN_KEY = 'dsLiveMap_cleaned', HEATLOG_KEY = 'dsLiveMap_heatlog', DOORS_KEY = 'dsLiveMap_doors';
+    const CLEAN_KEY = 'dsLiveMap_cleaned', HEATLOG_KEY = 'dsLiveMap_heatlog', DOORS_KEY = 'dsLiveMap_doors2';   // v2: door spots were recorded wrong before 4.14 (start of the walk, not the door)
     const CLEAN_EVERY_MS = 6 * 3600 * 1000;     // each browser tidies the database at most every 6 hours
     const LIVE_STALE_MS = 2 * 60 * 1000;        // live scenes nobody has updated for 2 minutes
     const PLAYER_GONE_MS = 14 * 24 * 3600 * 1000; // players not seen for 14 days (frees their name)
@@ -107,6 +107,33 @@
        client_pathing = remaining walk waypoints (pixels), hp/max_hp, total_level, in_combat_ticker. */
     const g = (fn, fallback) => { try { const v = fn(); return v === undefined ? fallback : v; } catch (e) { return fallback; } };
 
+    /* Where a character really is. The game moves characters on screen only while it's drawing (2 px a frame walking,
+       4 px running, about 60 frames a second), and browsers stop that in background tabs, so positions would freeze and
+       then jump. When this tab is hidden, work it out instead: from the tile the server last gave (where the current
+       walk started) along the walk's path, at the game's own speed. */
+    const walkTrack = new Map();   // name -> { key, t0, sx, sy, path }
+    function truePos(name, p, ts) {
+        const visible = !document.hidden;
+        if (visible && typeof p.client_x === 'number') return [p.client_x / ts, p.client_y / ts];
+        const path = (Array.isArray(p.client_pathing) ? p.client_pathing : []).map(q => [q.x / ts, q.y / ts]);
+        const sx = parseFloat(p.x), sy = parseFloat(p.y);
+        const key = sx + ',' + sy + '|' + path.map(q => q.join(',')).join(' ');
+        let tr = walkTrack.get(name);
+        if (!tr || tr.key !== key) {   // a new walk (or new server tile): start from the server's tile now
+            tr = { key, t0: Date.now(), sx: isFinite(sx) ? sx : (p.client_x || 0) / ts, sy: isFinite(sy) ? sy : (p.client_y || 0) / ts, path };
+            walkTrack.set(name, tr);
+            if (walkTrack.size > 300) walkTrack.delete(walkTrack.keys().next().value);
+        }
+        const speed = (p.is_running ? 4 : 2) * 60 / ts;   // tiles per second
+        let left = speed * (Date.now() - tr.t0) / 1000, x = tr.sx, y = tr.sy;
+        for (const [nx, ny] of tr.path) {   // like the game: both axes step toward the next point at the same time
+            const need = Math.max(Math.abs(nx - x), Math.abs(ny - y));
+            if (left >= need) { x = nx; y = ny; left -= need; continue; }
+            x += Math.sign(nx - x) * Math.min(Math.abs(nx - x), left); y += Math.sign(ny - y) * Math.min(Math.abs(ny - y), left);
+            break;
+        }
+        return [x, y];
+    }
     function readState() {
         try {
             if (typeof Globals === 'undefined' || !Globals.local_username || typeof players === 'undefined') return null;
@@ -115,8 +142,7 @@
             if (!me) return null;
             const ts = (typeof TILE_SIZE === 'number' && TILE_SIZE > 0) ? TILE_SIZE : 64;
             let x, y;
-            if (typeof me.client_x === 'number' && typeof me.client_y === 'number') { x = me.client_x / ts; y = me.client_y / ts; }
-            else { x = parseFloat(me.x); y = parseFloat(me.y); }
+            [x, y] = truePos(name, me, ts);
             if (!isFinite(x) || !isFinite(y)) return null;
 
             let area = g(() => current_town_label, '');
@@ -133,7 +159,7 @@
                 name: String(name).slice(0, 40),
                 map: String((typeof current_map === 'string' && current_map) || me.current_map_name || 'unknown').slice(0, 60),
                 x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100,
-                tx: parseInt(me.x, 10) || 0, ty: parseInt(me.y, 10) || 0,
+                tx: Math.round(x), ty: Math.round(y),
                 area: String(area).slice(0, 40),
                 act: String(act).slice(0, 24),
                 path: path.slice(0, 600),
@@ -231,7 +257,7 @@
         } catch (e) { /* no npcs */ }
         try {
             others = Object.keys(players).filter(u => u !== me && players[u] && typeof players[u].client_x === 'number').slice(0, 50).map(u => [
-                String(u).replace(/[^A-Za-z0-9_. -]/g, '').slice(0, 30), r2(players[u].client_x / ts), r2(players[u].client_y / ts), players[u].face_left ? 1 : 0, lookOf(u),
+                String(u).replace(/[^A-Za-z0-9_. -]/g, '').slice(0, 30), ...truePos(u, players[u], ts).map(r2), players[u].face_left ? 1 : 0, lookOf(u),
             ].join('|')).join(';').slice(0, 20000);
         } catch (e) { /* no players */ }
         return { npcs: npcList, others };
@@ -403,8 +429,10 @@
         const s = readState(); if (!s) return;
         const me = g(() => players[Globals.local_username], null); if (!me) return;
         const now = Date.now();
+        const ts = g(() => TILE_SIZE, 64) || 64, pth = Array.isArray(me.client_pathing) ? me.client_pathing : [];
         const h = { map: s.map, tx: s.tx, ty: s.ty, t: now,
-            walk: Array.isArray(me.client_pathing) && me.client_pathing.length > 0,
+            dest: pth.length ? [Math.round(pth[pth.length - 1].x / ts), Math.round(pth[pth.length - 1].y / ts)] : null,
+            walk: pth.length > 0,
             fight: me.in_combat_ticker > 0 || (s.hp !== undefined && s.hp <= 0) };
         const last = hist[hist.length - 1];
         hist.push(h); hist = hist.filter(q => now - q.t < 6000);
@@ -418,8 +446,11 @@
             const jumped = recent.some((q, k) => k > 0 && tdist(q, recent[k - 1]) > 2);
             const walked = recent.some((q, k) => q.walk || (k > 0 && tdist(q, recent[k - 1]) >= 1));
             const fought = hist.some(q => q.fight && now - q.t < 5000);
+            // the door is where the walk was heading (the spot you clicked), else where you were last
+            const dest = [...recent].reverse().find(q => q.dest);
+            const f = dest && Math.max(Math.abs(dest.dest[0] - from.tx), Math.abs(dest.dest[1] - from.ty)) <= 6 ? dest.dest : [from.tx, from.ty];
             if (from && now - from.t < 1500 && walked && !jumped && !fought && !(last.map === 'unknown' || h.map === 'unknown'))
-                doorPending = { a: last.map, f: [from.tx, from.ty], b: h.map, at: now };
+                doorPending = { a: last.map, f, b: h.map, at: now };
         }
         if (doorPending && h.map === doorPending.b && now - doorPending.at >= 350) {   // where you came out, once it has settled
             noteDoor(doorPending.a, doorPending.f, doorPending.b, [h.tx, h.ty]);

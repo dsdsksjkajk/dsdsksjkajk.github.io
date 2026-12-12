@@ -27,7 +27,7 @@ const isAdmin = (await d.get(d.ref(db, 'admins/' + uid)).catch(() => null))?.val
 $('who').innerHTML = `<h2>This browser ${isAdmin ? '<span class="tag" style="color:var(--good);border-color:rgba(124,217,146,.45)">admin</span>' : ''}</h2>
   <div class="muted" style="margin-bottom:6px">Admin ID of this browser:</div>
   <div style="display:flex;gap:8px;align-items:center"><div class="id" style="flex:1">${esc(uid)}</div><button id="copyId">copy</button></div>
-  ${isAdmin ? '<p class="ok" style="margin:10px 0 0">You can use the tools below.</p>' : `
+  ${isAdmin ? '<p class="ok" style="margin:10px 0 0">You can use the tools below. To move, rename or hide maps and add doors by hand, open the <a href="./">live map</a> and press <b>edit</b>.</p>' : `
   <p class="no" style="margin:12px 0 4px">Not an admin yet. To make this browser an admin (once):</p>
   <ol>
     <li>Open the Firebase console → <b>Realtime Database</b> → <b>Data</b> (資料).</li>
@@ -38,6 +38,7 @@ $('who').innerHTML = `<h2>This browser ${isAdmin ? '<span class="tag" style="col
   <p class="muted" style="margin:8px 0 0">The ID belongs to this browser only. Clearing site data makes a new one, so add the new one too if that happens.</p>`}`;
 $('copyId').onclick = async () => { try { await navigator.clipboard.writeText(uid); toast('Copied'); } catch (e) { toast("Couldn't copy"); } };
 
+try { if (isAdmin) localStorage.setItem('dsLiveMap_admin', '1'); else localStorage.removeItem('dsLiveMap_admin'); } catch (e) { /* fine */ }   // lets the map page show "edit"
 if (isAdmin) start();
 
 function start() {
@@ -52,6 +53,7 @@ function start() {
     $('filter').oninput = render;
     $('clearSight').onclick = () => sure('Delete every sighting?') && set('world/sightings', null, 'Sightings cleared');
     $('clearRes').onclick = () => sure('Delete every respawn timer?') && set('world/respawn', null, 'Respawn timers cleared');
+    $('clearDoors').onclick = () => sure('Delete every door players taught the map? (They come back as people walk through doors again.)') && set('world/links', null, 'Doors cleared');
     $('clearLive').onclick = () => sure('Delete every live scene? (They come back as players move.)') && set('world/live', null, 'Live scenes cleared');
 
     function rows(id, nId, head, items, row) {

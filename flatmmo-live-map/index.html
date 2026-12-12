@@ -109,7 +109,7 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
 #tip .tip-bar i{display:block;height:100%;border-radius:3px}
 #tip.card{pointer-events:auto}
 #tip .tip-a{display:flex;gap:6px;margin-top:8px}
-#tip .tip-a a,#tip .tip-a button{flex:1;text-align:center;text-decoration:none;font:500 11.5px/1 'JetBrains Mono',monospace;color:var(--text);background:none;border:1px solid var(--line);border-radius:999px;padding:6px 8px;cursor:pointer}
+#tip .tip-a a,#tip .tip-a button{flex:1;white-space:nowrap;text-align:center;text-decoration:none;font:500 11.5px/1 'JetBrains Mono',monospace;color:var(--text);background:none;border:1px solid var(--line);border-radius:999px;padding:6px 8px;cursor:pointer}
 #tip .tip-a a:hover,#tip .tip-a button:hover{color:var(--accent);border-color:var(--accent)}
 .sight .wl{color:var(--accent);cursor:pointer}
 .sight .wl:hover{text-decoration:underline}
@@ -118,6 +118,22 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
 .toast.quiet{border-left-color:var(--muted)}
 .toast small{display:block;color:var(--muted);font:500 11px/1.4 'JetBrains Mono',monospace}
 @keyframes tin{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+#editPanel{right:14px;top:calc(14px + env(safe-area-inset-top,0px));width:310px;max-height:75vh;overflow:auto;padding:12px 14px;z-index:6}
+#editPanel .al-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+#editPanel .al-h button{background:none;border:0;color:var(--muted);font:600 17px/1 Inter,sans-serif;cursor:pointer}
+#editPanel .al-k{color:var(--muted);font-size:11.5px}
+#editPanel .al-s{font:600 10px/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:12px 0 6px}
+#editPanel .ed-id{font:500 12.5px/1.4 'JetBrains Mono',monospace;margin-bottom:6px}
+#editPanel .ed-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
+#editPanel button{background:none;border:1px solid var(--line);border-radius:999px;color:var(--text);padding:5px 10px;cursor:pointer;font:500 12px/1 'JetBrains Mono',monospace}
+#editPanel button:hover{border-color:var(--accent);color:var(--accent)}
+#editPanel button.danger:hover{border-color:var(--bad);color:var(--bad)}
+#editPanel .al-add{display:flex;gap:6px}
+#editPanel .al-add input{flex:1;min-width:0;padding:6px 10px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:500 12px/1 'JetBrains Mono',monospace;outline:none}
+#editPanel .al-o{display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer}
+#editPanel .ed-step{margin-top:8px;padding:8px 10px;border:1px solid rgba(232,163,61,.45);border-radius:8px;color:var(--accent);font-size:12px}
+#editPanel .chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:3px 4px 3px 9px;font:500 11.5px 'JetBrains Mono',monospace;margin:0 4px 4px 0}
+#editPanel .chip button{border:0;padding:0 4px}
 #routePanel{left:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px));width:300px;max-height:45vh;overflow:auto;padding:12px 14px;z-index:5}
 #routePanel .al-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:8px}
 #routePanel .al-h button{background:none;border:0;color:var(--muted);font:600 17px/1 Inter,sans-serif;cursor:pointer}
@@ -203,6 +219,11 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
 <div id="crowd" hidden></div>
 <div id="tip" hidden></div>
 <button id="backBtn" type="button" hidden></button>
+<div id="editPanel" class="panel" hidden>
+  <div class="al-h"><b>Edit the map</b><button type="button" id="editClose" aria-label="Stop editing">×</button></div>
+  <div id="editBody"></div>
+  <div id="editHidden"></div>
+</div>
 <div id="toasts" aria-live="polite"></div>
 <div id="routePanel" class="panel" hidden>
   <div class="al-h"><b id="routeTitle">Route</b><button type="button" id="routeClose" aria-label="Clear route">×</button></div>
@@ -241,11 +262,12 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <button id="trails" type="button" title="Trails: everyone (followed player highlighted), only the followed player, or none">trails · all</button>
   <button id="heat" type="button" title="Where players spend the most time today (everyone the scripts can see, not only script users)">heat</button>
   <button id="follow" type="button" class="on" title="Keep the camera on the selected player">follow</button>
+  <button id="editBtn" type="button" hidden title="Edit the map (admins only)">edit</button>
   <button id="sightBtn" type="button" title="Shiny NPCs and bosses players have seen recently">sightings</button>
   <button id="alertsBtn" type="button" title="Alerts: friends coming online, players arriving at places">alerts</button>
 </div>
 
-<script src="config.js?v=41"></script>
-<script type="module" src="app.js?v=41"></script>
+<script src="config.js?v=43"></script>
+<script type="module" src="app.js?v=43"></script>
 </body>
 </html>

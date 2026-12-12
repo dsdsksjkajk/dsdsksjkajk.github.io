@@ -90,6 +90,18 @@ As an admin you can:
 
 Unhide and unblock are in the same lists. The ID belongs to one browser: if you clear its site data you get a new ID, and you need to add that one too.
 
+## Editing the map by hand (admins)
+
+Once the admin page has confirmed a browser as admin, the live map shows an **edit** button in that browser (the map page signs in with the same login). In edit mode, click a map to select it (orange outline). Then:
+- **rename:** the name shows everywhere on the map (`layout/names`).
+- **move ← ↑ ↓ →** (or arrow keys): moves it one map step (`layout/moves`). Tick **whole block** (or hold Shift) to move every map connected to it, for example a whole island. Hand-moved maps are never "corrected" by players' walks.
+- **add door from here:** click the door spot on the selected map, then click where it comes out on any map (use the dropdown or doors to get there). It shows at once as a confirmed door (`layout/doors`).
+- **hide map:** for glitch or junk maps (`layout/hidden`). Hidden maps are listed at the bottom of the panel, with × to show them again.
+- **reset:** removes your move and name for that map.
+- clicking a door spot in edit mode gives a **delete door** button (removes both player-learned and hand-made doors).
+
+Everything saves straight away and everyone sees it. Only admins can write to `layout` (the rules), and Esc cancels adding a door.
+
 ## Wiki links
 
 Click a monster, NPC or resource (rock, tree, fishing spot…) on the map for a small card with **wiki ↗** and **route here**. Place search results have a **wiki** button, and the sightings list a **wiki ↗** link. Links use flatmmo.wiki's search (`index.php?title=Special:Search&go=Go&search=…`), which opens the page directly when the name matches one, and shows search results otherwise. Press Esc or click elsewhere to close the card.
@@ -157,6 +169,10 @@ Point at a character or a door on the map (on phones: tap it) to see a small car
 - **NPCs:** their shown name, an HP bar, and whether they're **aggressive**, **in combat** or **shiny**. Script 4.8.0 sends these; older scripts only give the name.
 - **doors:** where they lead.
 
+## Positions in background tabs
+
+FlatMMO only moves characters on screen while it's drawing (2 px a frame walking, 4 px running), and browsers stop drawing in background tabs. Since 4.14.0, when the game tab is hidden, the script works out where you and nearby players are from the server's tile and the walking path, at the game's own walking and running speeds, so the map keeps moving smoothly. Very long stays in a background tab can still slow updates down (browsers throttle timers there).
+
 ## Animated characters
 
 Players and NPCs move on the map like in the game: walking (4 frames), attacking, skilling, and NPCs standing and walking. The script sends each character's current animation with its frame count and speed (looks: `walk.4.5:body_…`; NPCs in live scenes: `…|stand|2|50`). The website plays it at the game's own pace: the next frame once "speed" screen refreshes have passed, and never faster than the game's 100 ms tick. Characters start at different points so crowds don't move in lockstep. Offline players stand still.
@@ -169,11 +185,9 @@ The **heat** button shows where players spend the most time today: **everyone** 
 
 ## Clickable doors and ladders
 
-Doors players have walked through show as pulsing amber icons when zoomed in, with labels from medium zoom:
-- **ladder icon, ↓ / ↑:** goes down a layer (mine, cave, hell…) or back up.
-- **doorway, → / ←:** goes into a building or back out.
+Doors aren't drawn as icons: their spot on the map is clickable. Point at one (the cursor becomes a hand and the spot gets an outline), then click for a small card with a **Go inside / Go down / Go up / Go through** button and **route here**. **← back to …** at the top returns you. The door's spot is where the game puts you when you come back **out** (the same for everyone), or the spot the walk was heading for if nobody has come back out yet. Ladders, holes and stairs in the saved objects that nobody has mapped yet are clickable too, with a guess ("probably Mine?") or "not explored yet". A tip explains this the first time doors are on screen.
 
-**Click one to look at the other side.** A **← back to …** button at the top brings you back. Ladders, holes and stairs in the saved map objects that nobody has mapped yet get a **dashed** icon. If there's a sensible guess (a layer under that map whose name matches the object, e.g. a mine ladder leading to the mine), it's labelled "↓ Mine?" and clicking it looks there. Otherwise it says "not explored yet". Hover any of them for details. The first time doors are on screen, a tip explains they can be clicked.
+Before script 4.14.0, door spots were recorded wrong (where the walk started, not the door). 4.14.0 records where the walk was heading, and starts a fresh door list in each browser. After updating, press **clear all doors** in the admin page once to remove the old ones.
 
 ## Searching for places
 
