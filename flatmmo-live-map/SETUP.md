@@ -163,6 +163,14 @@ Players and NPCs move on the map like in the game: walking (4 frames), attacking
 
 Older scripts (4.6.0 and before) still show: their characters play the game's default standing animation.
 
+## Clickable doors and ladders
+
+Doors players have walked through show as pulsing amber icons when zoomed in, with labels from medium zoom:
+- **ladder icon, ↓ / ↑:** goes down a layer (mine, cave, hell…) or back up.
+- **doorway, → / ←:** goes into a building or back out.
+
+**Click one to look at the other side.** A **← back to …** button at the top brings you back. Ladders, holes and stairs in the saved map objects that nobody has mapped yet get a **dashed** icon. If there's a sensible guess (a layer under that map whose name matches the object, e.g. a mine ladder leading to the mine), it's labelled "↓ Mine?" and clicking it looks there. Otherwise it says "not explored yet". Hover any of them for details. The first time doors are on screen, a tip explains they can be clicked.
+
 ## Searching for places
 
 The search box finds places as well as players: type **bank**, **anvil**, **iron**, **fishing**, **mining**, **woodcutting**, **Everbrook**, **hell**… Results come from:
@@ -184,6 +192,8 @@ Teleports must not count: teleport scrolls and books, worship teleports, /stuck 
 Your browser keeps these to itself and only shares a door after you've used the **same** one twice (`world/links/<from>/<to>/<your id>`).
 
 The website shows a door once **two players** agree on it (same tiles, give or take one), or one player has used it **4 or more times**. Doors appear as small amber doorway icons when zoomed in, with "→ where it goes" when zoomed further. Click one to jump to the other side. Someone inside a building is now drawn on its door instead of in the middle of the map.
+
+**Fixing misplaced maps.** Maps that are already on the map can be in the wrong spot too (odd map numbers, a wrong guess in `shifts`). Every chain of walked edge crossings (each confirmed by two players) shows how its maps really sit next to each other. If most maps in the chain agree with their current spots but a few don't, those few are moved to where the walks say, and their rooms, caves and named areas move with them. It needs a clear majority, and won't move a map onto one that's already there. You can see what was moved in the browser console ("maps moved to where players walked"). To undo a wrong move, delete the bad crossing in the admin page's Doors list. Crossings between maps of the same named area (two cave or mine pieces, for example) count too.
 
 Joins move whole blocks of maps, so they always need **two players**, and are skipped if they would put maps on top of maps already placed. Blocks already joined in config.js `shifts` are left alone; joins only help with new areas nobody has placed yet.
 

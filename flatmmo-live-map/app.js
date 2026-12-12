@@ -22,7 +22,7 @@ const PARENT_RE = /^(m\d+_\d+)_(.+)$/;     // indoor / layered maps: m1000_1000_
 const SHIFTS = C.shifts || [];
 // grid position of a map, after moving blocks that are numbered far away but really join on (config "shifts")
 // works for plain maps (m1000_1100) and named ones (m1004_1009_phantos); a rule with "suffix" only moves maps with that name
-function gridXY(map, base) {
+function gridXY(map, base, noCorr) {
     const m = /^m(\d+)_(\d+)(?:_(.+))?$/.exec(map || '');
     if (!m) return null;
     let gx = +m[1], gy = +m[2];
@@ -32,12 +32,18 @@ function gridXY(map, base) {
         if (gx >= s.x[0] && gx <= s.x[1] && gy >= s.y[0] && gy <= s.y[1]) { gx += s.dx || 0; gy += s.dy || 0; break; }
     }
     if (!base) { const L = learnedShift(gx, gy); if (L) { gx += L[0]; gy += L[1]; } }
+    if (!base && !noCorr && corrections.size) {   // single maps players' walks showed to be in the wrong spot
+        const c = corrections.get(map) || (suffix && corrections.get(`m${m[1]}_${m[2]}`));
+        if (c) { gx += c[0]; gy += c[1]; }
+    }
     return [gx, gy];
 }
 // ---------- Joins learned from players walking off one map edge onto another (see "Doors" below) ----------
 // Blocks of maps that nobody put in config "shifts" get moved next to the block they were walked to from.
 let doorLinks = [];          // doors players walked through: [{ a, b, fx, fy, tx, ty, voters, n, edge }]
 let learnedSig = '';
+let corrections = new Map();   // map -> [dx, dy]: moved because walks across its edges disagreed with where it was
+let correctionSig = '';
 let learnedBase = new Map();    // "gx,gy" of every surface map (after config shifts) -> [dx, dy] or null
 const learnedCache = new Map();
 function learnedShift(gx, gy) {
@@ -148,7 +154,7 @@ function zoneName(z) {
 function addGridMaps(list) {
     let added = false;
     for (const m of list) if (GRID_RE.test(m) && !gridMaps.has(m)) { gridMaps.add(m); getMapImage(m); added = true; }
-    if (added) { computeLearned(); rebuildRegions(); }
+    if (added) { computeLearned(); computeCorrections(); rebuildRegions(); }
 }
 function rebuildRegions() {
     const list = [...gridMaps].sort();
@@ -1128,8 +1134,9 @@ function banner(text) {
 // the script). Here a door counts once two different players agree on it (same tiles, give or take one), or one player
 // has used it at least 4 times. Moving whole blocks of the map (joins) always needs two players.
 const EDGE_VOTERS = 2, DOOR_VOTERS = 2, DOOR_SOLO_USES = 4;
-function edgeDir(l) {   // walked off one surface map's edge straight onto the next one: which way (in grid steps)
-    if (!GRID_RE.test(l.a) || !GRID_RE.test(l.b)) return null;
+function edgeDir(l) {   // walked off one map's edge straight onto the next one: which way (in grid steps)
+    const sameArea = !GRID_RE.test(l.a) && !GRID_RE.test(l.b) && !ROOM_RE.test(suffixOf(l.a)) && !ROOM_RE.test(suffixOf(l.b)) && suffixOf(l.a).replace(/\d+$/, '') === suffixOf(l.b).replace(/\d+$/, '');
+    if (!(GRID_RE.test(l.a) && GRID_RE.test(l.b)) && !sameArea) return null;
     const W1 = WORLD.mapW - 1, H1 = WORLD.mapH - 1, N = WORLD.yUp ? 1 : -1;
     if (l.fx >= W1 && l.tx <= 0 && Math.abs(l.fy - l.ty) <= 1) return [1, 0];
     if (l.fx <= 0 && l.tx >= W1 && Math.abs(l.fy - l.ty) <= 1) return [-1, 0];
@@ -1162,7 +1169,49 @@ function parseLinks(val) {
 function setLinks(val) {
     doorLinks = parseLinks(val);
     for (const l of doorLinks) for (const m of [l.a, l.b]) if (GRID_RE.test(m) && !gridMaps.has(m)) learnMap(m);
-    if (computeLearned()) rebuildRegions();
+    const moved = computeLearned(), fixed = computeCorrections();
+    if (moved || fixed) rebuildRegions();
+}
+// Fixing single misplaced maps. Each chain of walked edge crossings (confirmed by 2+ players) gives the true layout of
+// its maps relative to each other. If most of the chain's maps already sit where the chain says (relative to each
+// other), the few that don't are moved to match: they were placed wrong (odd map numbers, a bad config shift…).
+// Needs a clear majority, and an empty spot to move into.
+function computeCorrections() {
+    const links = doorLinks.filter(l => l.edge && l.voters >= EDGE_VOTERS);
+    const family = m => GRID_RE.test(m) ? 'grid' : 's:' + suffixOf(m).replace(/\d+$/, '');
+    const pos = m => gridXY(m, false, true);
+    const adj = new Map();
+    const add = (u, v, d) => { if (!adj.has(u)) adj.set(u, []); adj.get(u).push([v, d]); };
+    for (const l of links) { add(l.a, l.b, l.edge); add(l.b, l.a, [-l.edge[0], -l.edge[1]]); }
+    const next = new Map(), seen = new Set();
+    for (const start of adj.keys()) {
+        if (seen.has(start)) continue;
+        const rel = new Map([[start, [0, 0]]]), queue = [start]; seen.add(start);
+        while (queue.length) {
+            const u = queue.shift(), [ux, uy] = rel.get(u);
+            for (const [v, [dx, dy]] of adj.get(u) || []) {
+                if (rel.has(v)) continue;   // a second path that disagrees is ignored (bad data)
+                rel.set(v, [ux + dx, uy + dy]); seen.add(v); queue.push(v);
+            }
+        }
+        if (rel.size < 3) continue;
+        const votes = new Map();
+        for (const [m, [rx, ry]] of rel) { const p = pos(m); if (!p) continue; const k = (p[0] - rx) + ',' + (p[1] - ry); votes.set(k, (votes.get(k) || 0) + 1); }
+        const ranked = [...votes].sort((p, q) => q[1] - p[1]);
+        if (!ranked.length || ranked[0][1] < 2 || (ranked[1] && ranked[1][1] === ranked[0][1])) continue;   // no clear majority
+        const [tx, ty] = ranked[0][0].split(',').map(Number);
+        for (const [m, [rx, ry]] of rel) { const p = pos(m); if (p && (p[0] !== rx + tx || p[1] !== ry + ty)) next.set(m, [rx + tx - p[0], ry + ty - p[1]]); }
+    }
+    // only move into empty spots (a map already sitting there, and not moving itself, wins)
+    const all = [...gridMaps, ...knownUnder, ...zones.flatMap(z => z.maps)];
+    const taken = new Set(all.filter(m => !next.has(m)).map(m => { const p = pos(m); return p && family(m) + '|' + p[0] + ',' + p[1]; }).filter(Boolean));
+    for (const [m, [dx, dy]] of [...next]) { const p = pos(m), k = family(m) + '|' + (p[0] + dx) + ',' + (p[1] + dy); if (taken.has(k)) next.delete(m); else taken.add(k); }
+    const sig = [...next].map(([m, d]) => m + ':' + d).sort().join(' ');
+    if (sig === correctionSig) return false;
+    correctionSig = sig; corrections = next; learnedCache.clear();
+    if (next.size) console.info('[live map] maps moved to where players walked:', Object.fromEntries(next));
+    queueMicrotask(() => { for (const p of players.values()) { const q = toSpace(p.data.map, p.data.x, p.data.y); p.from = { ...q }; p.to = { ...q }; p.disp = { ...q }; p.trail = []; } });
+    return true;
 }
 // Surface blocks (maps close together) start where their numbers put them (plus config shifts). Starting from the
 // mainland, a block that someone walked into from an already-placed block is moved to sit right next to it.
@@ -1219,37 +1268,107 @@ function destName(map) {
     if (isZoneMap(map)) { const z = zones.find(q => q.maps.includes(map)); if (z) return zoneName(z); }
     return areaByMap.get(map) || placeName({ map });
 }
-let doorHits = [];
+// Which way a door goes, for its icon and label: down a ladder / hole, up, into a building, back out, or across.
+function doorKind(a, b) {
+    const la = parseInt(layerOf(a), 10) || 0, lb = parseInt(layerOf(b), 10) || 0;
+    if (lb > la) return 'down';
+    if (lb < la) return 'up';
+    if (ROOM_RE.test(suffixOf(b))) return 'in';
+    if (ROOM_RE.test(suffixOf(a))) return 'out';
+    return 'door';
+}
+const DOOR_ARROW = { down: '↓', up: '↑', in: '→', out: '←', door: '→' };
+// Ladders, holes and stairs in the saved map objects that nobody has walked through yet: best guess at where they go
+// (the layer under this map, or the one above if we're underground). Shown dashed and labelled as a guess.
+const ENTRANCE_RE = /ladder|hole|stair|entrance|enterance|trapdoor|manhole|cave_door|mine_door/;
+function guessWhere(map, obj = '') {
+    const L = parseInt(layerOf(map), 10) || 0, P = parentMap(map) || map;
+    const all = [...new Set([...knownUnder, ...[...players.values()].map(p => p.data.map)])];
+    const words = new Set(String(obj).toLowerCase().split('_').filter(w => w.length > 2 && !['ladder', 'hole', 'stairs', 'stair', 'door'].includes(w)));
+    const hellish = /hell|lava|portal|demon/.test(obj);
+    // best first: shares a word with the object's name ("mine_ladder" -> ..._mine), and hell only for hell-looking things
+    const score = m => { const s = suffixOf(m); let n = 0; for (const w of words) if (s.includes(w)) n += 2; if (/hell/.test(s)) n += hellish ? 3 : -3; return n; };
+    const at = n => all.filter(m => (n === 0 ? m === P : parentMap(m) === P && (parseInt(layerOf(m), 10) || 0) === n) && (hellish || !/hell/.test(suffixOf(m)) || /hell/.test(suffixOf(map)))).sort((p, q) => score(q) - score(p));
+    const down = at(L + 1), up = L > 0 ? (L === 1 ? [P] : at(L - 1)) : [];
+    return (L > 0 ? up[0] || down[0] : down[0]) || null;
+}
+let doorHits = [], doorTipShown = false;
 function drawDoors(scene) {
     doorHits = [];
-    if (cam.zoom < 10 || !doorLinks.length) return;
-    const r = Math.max(5, Math.min(13, cam.zoom * 0.2));
-    for (const { map, o } of scene) for (const l of doorLinks) {
-        if (l.a !== map || l.edge) continue;
-        const cx = o.x + l.fx + .5, cy = o.y + l.fy + .5;
-        if (!inView(cx - 1, cy - 1, 2, 2)) continue;
-        const [x, y] = toScreen(cx, cy);
-        ctx.fillStyle = 'rgba(14,16,19,.82)'; ctx.strokeStyle = ACCENT; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        // a little doorway with an arrow through it
-        ctx.beginPath(); ctx.moveTo(x - r * .45, y + r * .45); ctx.lineTo(x - r * .45, y - r * .2); ctx.arc(x, y - r * .2, r * .45, Math.PI, 0); ctx.lineTo(x + r * .45, y + r * .45); ctx.stroke();
-        const name = destName(l.b);
-        if (cam.zoom >= 22) {
-            ctx.font = SUB_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-            const t = '→ ' + name, w = ctx.measureText(t).width + 10;
-            ctx.fillStyle = 'rgba(14,16,19,.82)'; roundRect(x - w / 2, y + r + 3, w, 16, 5); ctx.fill();
-            ctx.fillStyle = ACCENT; ctx.fillText(t, x, y + r + 5);
+    if (cam.zoom < 7) return;
+    const now = performance.now(), r = Math.max(7, Math.min(15, cam.zoom * 0.24)), labels = cam.zoom >= 14;
+    const icon = (x, y, kind, guess, pulse) => {
+        if (pulse) { const k = (now % 2200) / 2200; ctx.strokeStyle = ACCENT; ctx.globalAlpha = .55 * (1 - k); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, r + k * 12, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1; }
+        ctx.fillStyle = 'rgba(14,16,19,.86)'; ctx.strokeStyle = ACCENT; ctx.lineWidth = 2;
+        if (guess) ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+        ctx.lineWidth = 1.8;
+        if (kind === 'down' || kind === 'up') {   // a little ladder
+            const w = r * .38, h = r * .62;
+            ctx.beginPath(); ctx.moveTo(x - w, y - h); ctx.lineTo(x - w, y + h); ctx.moveTo(x + w, y - h); ctx.lineTo(x + w, y + h);
+            for (let i = -1; i <= 1; i++) { ctx.moveTo(x - w, y + i * h * .55); ctx.lineTo(x + w, y + i * h * .55); }
+            ctx.stroke();
+        } else {   // a doorway
+            ctx.beginPath(); ctx.moveTo(x - r * .45, y + r * .45); ctx.lineTo(x - r * .45, y - r * .2); ctx.arc(x, y - r * .2, r * .45, Math.PI, 0); ctx.lineTo(x + r * .45, y + r * .45); ctx.stroke();
         }
-        doorHits.push({ x0: x - r - 3, y0: y - r - 3, x1: x + r + 3, y1: y + r + 3, l });
+    };
+    const label = (x, y, t, guess) => {
+        ctx.font = SUB_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        const w = ctx.measureText(t).width + 10;
+        ctx.fillStyle = 'rgba(14,16,19,.86)'; roundRect(x - w / 2, y + r + 3, w, 16, 5); ctx.fill();
+        ctx.fillStyle = guess ? '#C9CDD6' : ACCENT; ctx.fillText(t, x, y + r + 5);
+    };
+    for (const { map, o } of scene) {
+        if (!o) continue;
+        const known = doorLinks.filter(l => l.a === map && !l.edge);
+        for (const l of known) {
+            const cx = o.x + l.fx + .5, cy = o.y + l.fy + .5;
+            if (!inView(cx - 1, cy - 1, 2, 2)) continue;
+            const [x, y] = toScreen(cx, cy), kind = doorKind(l.a, l.b);
+            icon(x, y, kind, false, true);
+            if (labels) label(x, y, DOOR_ARROW[kind] + ' ' + destName(l.b), false);
+            doorHits.push({ x0: x - r - 4, y0: y - r - 4, x1: x + r + 4, y1: y + r + 4, l });
+        }
+        // entrances in the saved objects that no known door starts from (yet)
+        for (const ob of objectsByMap.get(map) || []) {
+            if (!ENTRANCE_RE.test(ob.f) || known.some(l => Math.abs(l.fx - ob.x) <= 2 && Math.abs(l.fy - ob.y) <= 2)) continue;
+            const im = img(`${IMG_BASE}objects/${ob.f}1_lower.png`);
+            const w = im ? im.naturalWidth / PX_PER_TILE : 1, h = im ? im.naturalHeight / PX_PER_TILE : 1;
+            const cx = o.x + ob.x + w / 2, cy = o.y + ob.y + h / 2;
+            if (!inView(cx - 1, cy - 1, 2, 2)) continue;
+            const to = guessWhere(map, ob.f), [x, y] = toScreen(cx, cy), kind = to ? doorKind(map, to) : (/ladder|hole|stair/.test(ob.f) ? 'down' : 'door');
+            icon(x, y, kind, true, false);
+            if (labels) label(x, y, to ? `${DOOR_ARROW[kind]} ${destName(to)}?` : 'not explored yet', true);
+            const l = { a: map, b: to, fx: ob.x, fy: ob.y, tx: WORLD.mapW / 2, ty: WORLD.mapH / 2, guess: true, ob: ob.f };
+            doorHits.push({ x0: x - r - 4, y0: y - r - 4, x1: x + r + 4, y1: y + r + 4, l });
+        }
+    }
+    if (doorHits.length && !doorTipShown) {   // first time doors are on screen: say they can be clicked
+        doorTipShown = true;
+        try { if (!localStorage.getItem('dsLiveMap_doorTip')) { localStorage.setItem('dsLiveMap_doorTip', '1'); setTimeout(() => alertNow('Tip: doors and ladders are clickable', 'Click one on the map to look inside or go down. "← back" brings you back.', null, true, 12000), 600); } } catch (e) { /* fine */ }
     }
 }
 const doorAt = (x, y) => (doorHits.find(q => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1) || {}).l;
+const backStack = [];
 function goThrough(l) {   // clicking a door shows where it leads
+    if (!l.b) return;
+    backStack.push({ region: viewRegion, x: cam.x, y: cam.y, zoom: cam.zoom, name: placeLabel(l.a) });
+    if (backStack.length > 20) backStack.shift();
     const sp = spaceOf(l.b), p = toSpace(l.b, l.tx, l.ty);
     viewRegion = sp; stopFollow();
     fittedFor = sp + ':overview';
-    cam.zoom = Math.max(cam.zoom, 28); cam.x = p.x + .5; cam.y = p.y + .5;
+    cam.zoom = Math.max(cam.zoom, l.guess ? 14 : 28); cam.x = p.x + .5; cam.y = p.y + .5;
+    showBack();
 }
+function showBack() {
+    const b = $('backBtn'), last = backStack[backStack.length - 1];
+    b.hidden = !last; if (last) b.textContent = '← back to ' + last.name;
+}
+$('backBtn').onclick = () => {
+    const s = backStack.pop(); if (!s) return;
+    viewRegion = s.region; stopFollow(); fittedFor = (s.region || viewSpace) + ':overview';
+    cam.x = s.x; cam.y = s.y; cam.zoom = s.zoom; showBack();
+};
 
 
 // ---------- Hover cards ----------
@@ -1298,7 +1417,11 @@ function tipHtml(t) {
             ${L ? `<div class="tip-m" style="color:var(--accent)">used up · ${L.frac == null ? 'down for ' + L.text.replace('down ', '') : L.text === 'soon' ? 'back soon' : 'back in ' + L.text.slice(1)}</div>` : ''}
             ${cardOpen ? '' : '<div class="tip-k">click for wiki and route</div>'}`;
     }
-    if (t.kind === 'door') return `<div class="tip-h"><b>→ ${esc(destName(t.l.b))}</b></div><div class="tip-k">a way through, found by players · click to go there</div>`;
+    if (t.kind === 'door') {
+        if (t.l.guess) return t.l.b ? `<div class="tip-h"><b>${DOOR_ARROW[doorKind(t.l.a, t.l.b)]} probably ${esc(destName(t.l.b))}</b></div><div class="tip-k">${esc(titleCase(prettyObj(t.l.ob)))} · nobody has walked through it with the script yet · click to look</div>`
+            : `<div class="tip-h"><b>${esc(titleCase(prettyObj(t.l.ob)))}</b></div><div class="tip-k">not explored yet: walk through it with the script to map it</div>`;
+        return `<div class="tip-h"><b>${DOOR_ARROW[doorKind(t.l.a, t.l.b)]} ${esc(destName(t.l.b))}</b></div><div class="tip-k">found by players · click to go there</div>`;
+    }
     return '';
 }
 function placeTip(x, y) {
@@ -1309,7 +1432,7 @@ function placeTip(x, y) {
     tipEl.style.left = Math.max(8, left) + 'px'; tipEl.style.top = Math.max(8, top) + 'px';
 }
 function showTip(t, x, y, ms) { tipPinned = Date.now() + ms; tipPinnedTarget = t; tipPinnedXY = [x, y]; tipKey = ''; }
-const tipId = t => t.kind === 'player' ? 'p' + t.key : t.kind === 'door' ? 'd' + t.l.a + t.l.b + t.l.fx + t.l.fy : t.kind === 'obj' ? 'o' + t.map + t.ob.x + '_' + t.ob.y : (t.e && t.e.k) || '';
+const tipId = t => t.kind === 'player' ? 'p' + t.key : t.kind === 'door' ? 'd' + t.l.a + (t.l.b || '') + t.l.fx + t.l.fy : t.kind === 'obj' ? 'o' + t.map + t.ob.x + '_' + t.ob.y : (t.e && t.e.k) || '';
 function updateTip() {
     if (cardOpen) return;
     let t = null, x = mouse.x, y = mouse.y;
@@ -1363,14 +1486,14 @@ function beep(quiet) {
         }
     } catch (e) { /* audio blocked until the page is clicked */ }
 }
-function alertNow(title, body, key, quiet) {
+function alertNow(title, body, key, quiet, ms) {
     const el = document.createElement('div');
     el.className = 'toast' + (quiet ? ' quiet' : '');
     el.innerHTML = `${esc(title)}<small>${esc(body)}</small>`;
     el.onclick = () => { if (typeof key === 'function') key(); else if (key && players.has(key)) select(key); el.remove(); };
     toastsEl.prepend(el);
     while (toastsEl.children.length > 4) toastsEl.lastChild.remove();
-    setTimeout(() => el.remove(), quiet ? 6000 : 12000);
+    setTimeout(() => el.remove(), ms || (quiet ? 6000 : 12000));
     beep(quiet);
     if (document.hidden) {
         unseen++; document.title = `(${unseen}) ${baseTitle}`;
