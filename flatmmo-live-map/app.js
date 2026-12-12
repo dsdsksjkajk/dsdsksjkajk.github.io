@@ -816,22 +816,20 @@ function drawPlaceLabels() {
     ctx.textAlign = 'left';
 }
 
-function heatCounts(mapKey) {
-    const byName = heatData && heatData[mapKey];
-    const counts = new Map();
-    if (!byName) return counts;
-    for (const tiles of Object.values(byName)) {
-        for (const t of String(tiles).split(' ')) if (t) counts.set(t, (counts.get(t) || 0) + 1);
-    }
-    return counts;
+// Crowd heatmap: crowd/<day>/<map>/<cx_cy> = player-minutes today in that 2x2-tile patch, counting everyone the scripts
+// can see (not only script users). Brighter = busier; scaled to the busiest patch anywhere today.
+let heatMax = 1;
+function heatCells(mapKey) {
+    const m = heatData && heatData[mapKey];
+    if (!m) return [];
+    return Object.entries(m).filter(([k, n]) => k !== '_t' && typeof n === 'number').map(([k, n]) => { const [cx, cy] = k.split('_').map(Number); return [cx, cy, n]; });
 }
 function drawHeatMap(map, ox, oy) {
-    const counts = heatCounts(map.replace(/[.#$\[\]\/]/g, '_'));
-    for (const [t, n] of counts) {
-        const [a, b] = t.split(',').map(Number);
-        const [sx, sy] = toScreen(ox + a, oy + b);
-        ctx.fillStyle = `rgba(255,90,40,${Math.min(0.75, 0.22 + 0.14 * (n - 1))})`;
-        ctx.fillRect(sx, sy, cam.zoom + .5, cam.zoom + .5);
+    for (const [cx, cy, n] of heatCells(map.replace(/[.#$\[\]\/]/g, '_'))) {
+        const f = Math.sqrt(n / heatMax);   // square root so quieter spots still show
+        const [sx, sy] = toScreen(ox + cx * 2, oy + cy * 2);
+        ctx.fillStyle = `rgba(255,${Math.round(150 - 110 * f)},40,${(0.18 + 0.55 * f).toFixed(3)})`;
+        ctx.fillRect(sx, sy, cam.zoom * 2 + .5, cam.zoom * 2 + .5);
     }
 }
 function drawHeatWorld() {
@@ -1132,16 +1130,16 @@ function banner(text) {
 // world/links/<from map>/<to map>/<browser> = "fx|fy|tx|ty|uses;…": spots where a player walked from one map into another.
 // Each browser only reports a door after using it twice while walking (teleports, deaths and /stuck are left out by
 // the script). Here a door counts once two different players agree on it (same tiles, give or take one), or one player
-// has used it at least 4 times. Moving whole blocks of the map (joins) always needs two players.
-const EDGE_VOTERS = 2, DOOR_VOTERS = 2, DOOR_SOLO_USES = 4;
+// has used it at least twice. Moving whole blocks of the map (joins) always needs two players.
+const EDGE_VOTERS = 2, DOOR_VOTERS = 2, DOOR_SOLO_USES = 2;   // a door shows once one player used it twice (that's when scripts share it)
 function edgeDir(l) {   // walked off one map's edge straight onto the next one: which way (in grid steps)
     const sameArea = !GRID_RE.test(l.a) && !GRID_RE.test(l.b) && !ROOM_RE.test(suffixOf(l.a)) && !ROOM_RE.test(suffixOf(l.b)) && suffixOf(l.a).replace(/\d+$/, '') === suffixOf(l.b).replace(/\d+$/, '');
     if (!(GRID_RE.test(l.a) && GRID_RE.test(l.b)) && !sameArea) return null;
     const W1 = WORLD.mapW - 1, H1 = WORLD.mapH - 1, N = WORLD.yUp ? 1 : -1;
-    if (l.fx >= W1 && l.tx <= 0 && Math.abs(l.fy - l.ty) <= 1) return [1, 0];
-    if (l.fx <= 0 && l.tx >= W1 && Math.abs(l.fy - l.ty) <= 1) return [-1, 0];
-    if (l.fy <= 0 && l.ty >= H1 && Math.abs(l.fx - l.tx) <= 1) return [0, N];
-    if (l.fy >= H1 && l.ty <= 0 && Math.abs(l.fx - l.tx) <= 1) return [0, -N];
+    if (l.fx >= W1 - 1 && l.tx <= 1 && Math.abs(l.fy - l.ty) <= 1) return [1, 0];
+    if (l.fx <= 1 && l.tx >= W1 - 1 && Math.abs(l.fy - l.ty) <= 1) return [-1, 0];
+    if (l.fy <= 1 && l.ty >= H1 - 1 && Math.abs(l.fx - l.tx) <= 1) return [0, N];
+    if (l.fy >= H1 - 1 && l.ty <= 1 && Math.abs(l.fx - l.tx) <= 1) return [0, -N];
     return null;
 }
 function parseLinks(val) {
@@ -2171,6 +2169,11 @@ function syncSubs() {
     }
 }
 
+function setHeat(v) {
+    heatData = v || {};
+    heatMax = 1;
+    for (const m of Object.values(heatData)) for (const [k, n] of Object.entries(m || {})) if (k !== '_t' && typeof n === 'number' && n > heatMax) heatMax = n;
+}
 function startHeat() {
     if (heatStarted) return;
     if (DEMO) { heatStarted = true; return demoHeat(); }
@@ -2181,7 +2184,7 @@ function startHeat() {
         const today = new Date(Date.now() + serverOffset).toISOString().slice(0, 10);
         if (today === day) return;
         day = today; if (unsub) unsub();
-        unsub = fb.onValue(fb.ref(fb.db, 'heat/' + today), s => { heatData = s.val() || {}; });
+        unsub = fb.onValue(fb.ref(fb.db, 'crowd/' + today), s => { setHeat(s.val()); });
     };
     sub(); setInterval(sub, 60000);   // roll over at midnight (UTC)
 }
@@ -2230,12 +2233,10 @@ function demoLinks() {
     });
 }
 function demoHeat() {
-    heatData = {};
-    const add = (m, n, tiles) => { (heatData[m] = heatData[m] || {})[n] = tiles.join(' '); };
-    const line = (x0, y0, x1, y1) => { const o = []; for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) o.push(`${x},${y}`); return o; };
-    add('m1000_1000', 'a', [...line(2, 8, 23, 8), ...line(10, 3, 10, 12)]);
-    add('m1000_1000', 'b', line(4, 8, 16, 8));
-    add('m1001_1000', 'a', [...line(0, 8, 8, 8), ...line(3, 9, 3, 11)]);
+    const d = {};
+    const blob = (m, cx, cy, peak) => { const o = d[m] = d[m] || { _t: Date.now() }; for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) { const n = Math.round(peak / (1 + x * x + y * y)); if (n > 0 && cx + x >= 0 && cy + y >= 0 && cx + x < 12 && cy + y < 7) o[`${cx + x}_${cy + y}`] = (o[`${cx + x}_${cy + y}`] || 0) + n; } };
+    blob('m1000_1000', 6, 3, 60); blob('m1000_1000', 2, 4, 14); blob('m1001_1000', 4, 4, 30);
+    setHeat(d);
 }
 
 resize();

@@ -1,7 +1,7 @@
 // Offline helper for the installed app. The site itself is always fetched fresh when online (so new uploads show up
 // straight away) and kept as a fallback for when you're offline. Map pictures from flatmmo.com are kept after the first
 // time, so they load instantly. Firebase data is never touched here.
-const SITE = 'livemap-site-v1', PICS = 'livemap-pics-v1', MAX_PICS = 250;
+const SITE = 'livemap-site-v2', PICS = 'livemap-pics-v1', MAX_PICS = 250;
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
     e.waitUntil((async () => {
@@ -13,6 +13,8 @@ self.addEventListener('fetch', e => {
     const req = e.request;
     if (req.method !== 'GET') return;
     const url = new URL(req.url);
+    // never touch the userscript: Tampermonkey has to see it arrive from the network to offer "Install"
+    if (/\.user\.js$/.test(url.pathname)) return;
     if (url.origin === location.origin) {   // the site: network first, cached copy when offline
         e.respondWith((async () => {
             try {

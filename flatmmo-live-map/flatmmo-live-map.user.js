@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.12.0
+// @version      4.13.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -19,7 +19,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.12.0';
+    const VERSION = '4.13.0';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -332,6 +332,10 @@
             await remove('players', Object.keys(await byTime('players', now - PLAYER_GONE_MS)).filter(k => k !== keyFor(myName)));
             // 3. shiny / boss sightings older than a day
             await remove('world/sightings', Object.keys(await byTime('world/sightings', now - 864e5)));
+            // 2b. crowd heatmap days older than 3 days
+            const days = Object.keys(await get('crowd.json?shallow=true')), cutoffDay = new Date(now - 3 * 864e5).toISOString().slice(0, 10), oldCrowd = {};
+            for (const day of days.filter(d => d < cutoffDay).slice(0, 5)) for (const m of Object.keys(await get(`crowd/${day}.json?shallow=true`))) oldCrowd[`crowd/${day}/${m}`] = null;
+            if (Object.keys(oldCrowd).length) await fetch(`${DB}/.json?auth=${token}`, { method: 'PATCH', body: JSON.stringify(oldCrowd) });
             // 3a. respawn timers older than 2 hours (the resource is surely back)
             const rs = await get('world/respawn.json'), oldRes = {};
             for (const [m, list] of Object.entries(rs)) for (const [pos, v] of Object.entries(list || {})) if (!v || v.t < now - 2 * 3600e3) oldRes[`world/respawn/${m}/${pos}`] = null;
@@ -541,6 +545,28 @@
         } catch (e) { for (const [k, v] of Object.entries(body)) if (k.startsWith('world/respawn/') && resQueue[k] === undefined) resQueue[k] = v; }
     }
 
+    /* ---------------- crowd heatmap ----------------
+       Once a minute: how many players (everyone the game shows you, not only script users) stand in each 2x2-tile patch
+       of your map, added to today's totals in crowd/<day>/<map>. The database takes one count per map per minute, from
+       whichever script gets there first, so a map with several script users isn't counted twice. */
+    let crowdLast = 0;
+    async function countCrowd() {
+        if (paused || updateRequired || !lastSent || !A.uid || Date.now() - crowdLast < 60000) return;
+        const s = readState(); if (!s || s.map === 'unknown') return;
+        crowdLast = Date.now();
+        const ts = g(() => TILE_SIZE, 64) || 64, cells = {};
+        for (const p of Object.values(g(() => players, {}) || {})) {
+            if (!p || typeof p.client_x !== 'number') continue;
+            const k = Math.floor(p.client_x / ts / 2) + '_' + Math.floor(p.client_y / ts / 2);
+            cells[k] = (cells[k] || 0) + 1;
+        }
+        if (!Object.keys(cells).length) return;
+        const base = `crowd/${new Date().toISOString().slice(0, 10)}/${keyFor(s.map)}`, body = { [base + '/_t']: SV, ['throttle/' + A.uid + '/crowd']: SV };
+        for (const [k, n] of Object.entries(cells)) body[`${base}/${k}`] = { '.sv': { increment: Math.min(n, 100) } };
+        try { const t = await A.getToken(); await fetch(`${DB}/.json?auth=${t}`, { method: 'PATCH', body: JSON.stringify(body) }); }
+        catch (e) { /* next minute */ }
+    }
+
     const changed = (a, b) => !b || a.x !== b.x || a.y !== b.y || a.map !== b.map || a.path !== b.path
         || a.act !== b.act || a.area !== b.area || a.hp !== b.hp || a.lvl !== b.lvl || a.fl !== b.fl;
 
@@ -548,16 +574,14 @@
         if (paused || updateRequired || inFlight || Date.now() < backoffUntil) return;
         const s = readState();
         if (!s) return setStatus('wait', 'Waiting for the game to load…');
-        noteHeat(s);
         if (lastSent) shareScene(s);   // after we own our name, so the look can be saved
-        if (!changed(s, lastSent) && Date.now() - lastSentAt < HEARTBEAT_MS) { saveHeat(s.name); return; }
+        if (!changed(s, lastSent) && Date.now() - lastSentAt < HEARTBEAT_MS) { return; }
 
         inFlight = true;
         try {
             await put(s);
             lastSent = s; lastSentAt = Date.now();
             setStatus('live', `Live · ${s.area || s.map} (${s.tx}, ${s.ty})`);
-            saveHeat(s.name);
         } catch (e) {
             console.warn('[live map]', e);
             const m = e.message || '';
@@ -730,10 +754,10 @@
                 for (const [uid, str] of Object.entries(votes || {})) for (const part of String(str).split(';')) {
                     const [fx, fy, tx, ty, n] = part.split('|').map(Number); if (![fx, fy, n].every(Number.isFinite)) continue;
                     let c = cl.find(q => Math.abs(q.fx - fx) <= 1 && Math.abs(q.fy - fy) <= 1);
-                    if (!c) cl.push(c = { b, fx, fy, uids: new Set(), n: 0 });
+                    if (!c) cl.push(c = { b, fx, fy, tx, ty, uids: new Set(), n: 0 });
                     c.uids.add(uid); c.n = Math.max(c.n, n);
                 }
-                for (const c of cl) if ((c.uids.size >= 2 || c.n >= 4) && !(/^m\d+_\d+$/.test(b) && /^m\d+_\d+$/.test(map) && (c.fx <= 0 || c.fy <= 0 || c.fx >= 23 || c.fy >= 13))) out.push(c);
+                for (const c of cl) if ((c.uids.size >= 2 || c.n >= 2) && !(/^m\d+_\d+$/.test(b) && /^m\d+_\d+$/.test(map) && (c.fx <= 1 || c.fy <= 1 || c.fx >= 22 || c.fy >= 12) && (c.tx <= 1 || c.ty <= 1 || c.tx >= 22 || c.ty >= 12))) out.push(c);
             }
             doorsFor.set(map, out);
         } catch (e) { doorsFor.delete(map); }
@@ -814,6 +838,7 @@
     setInterval(shareDoors, 2000);
     setInterval(lookForSightings, 3000);
     setInterval(watchResources, 1000);
+    setInterval(countCrowd, 5000);
     setInterval(shareResources, 500);
     setInterval(shareSightings, 1000);
     window.addEventListener('pagehide', markOffline);

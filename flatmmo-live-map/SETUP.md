@@ -163,6 +163,10 @@ Players and NPCs move on the map like in the game: walking (4 frames), attacking
 
 Older scripts (4.6.0 and before) still show: their characters play the game's default standing animation.
 
+## Heatmap (where players gather)
+
+The **heat** button shows where players spend the most time today: **everyone** the scripts can see, not only script users. Once a minute, script 4.13.0 counts the players on its map in 2×2-tile patches and adds them to `crowd/<day>/<map>` using Firebase's built-in counter (`{".sv": {"increment": n}}`). The rules take only one count per map per minute (from whichever script gets there first), so a map with several script users isn't counted twice. Brighter red means busier, scaled to the busiest patch today, with square-root scaling so quieter spots still show. Days older than 3 days are cleaned up automatically. The old "where I walked" heat (`heat/`) is no longer written or shown.
+
 ## Clickable doors and ladders
 
 Doors players have walked through show as pulsing amber icons when zoomed in, with labels from medium zoom:
@@ -191,7 +195,7 @@ Teleports must not count: teleport scrolls and books, worship teleports, /stuck 
 
 Your browser keeps these to itself and only shares a door after you've used the **same** one twice (`world/links/<from>/<to>/<your id>`).
 
-The website shows a door once **two players** agree on it (same tiles, give or take one), or one player has used it **4 or more times**. Doors appear as small amber doorway icons when zoomed in, with "→ where it goes" when zoomed further. Click one to jump to the other side. Someone inside a building is now drawn on its door instead of in the middle of the map.
+The website shows a door once **two players** agree on it (same tiles, give or take one), or one player has used it **twice** (which is when their script shares it). FlatMMO maps mostly connect through exit tiles (the arrows on the ground) rather than the map edges, so those exits show as doors too. Doors appear as small amber doorway icons when zoomed in, with "→ where it goes" when zoomed further. Click one to jump to the other side. Someone inside a building is now drawn on its door instead of in the middle of the map.
 
 **Fixing misplaced maps.** Maps that are already on the map can be in the wrong spot too (odd map numbers, a wrong guess in `shifts`). Every chain of walked edge crossings (each confirmed by two players) shows how its maps really sit next to each other. If most maps in the chain agree with their current spots but a few don't, those few are moved to where the walks say, and their rooms, caves and named areas move with them. It needs a clear majority, and won't move a map onto one that's already there. You can see what was moved in the browser console ("maps moved to where players walked"). To undo a wrong move, delete the bad crossing in the admin page's Doors list. Crossings between maps of the same named area (two cave or mine pieces, for example) count too.
 
