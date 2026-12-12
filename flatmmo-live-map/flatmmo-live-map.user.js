@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.15.0
+// @version      4.15.2
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -19,7 +19,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.15.0';
+    const VERSION = '4.15.2';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -265,10 +265,20 @@
     function objectsOf() {
         try {
             const orig = origByMap.get(g(() => current_map, '')) || new Map();
-            return map_objects.slice(0, 600).map(o => [
-                DEPLETED_RE.test(o.filename) && orig.get(o.x + '_' + o.y) || o.filename, o.x, o.y,   // a mined rock is saved as the rock
-                (o.contains_shadow_layer_images ? 's' : '') + (o.contains_lower_layer_images ? 'l' : '') + (o.contains_upper_layer_images ? 'u' : ''),
-            ].join('|')).join(';').slice(0, 30000);
+            // Every entry must pass the database's format check, or the whole map's objects are refused: so round the
+            // position (the server sends it as text, sometimes with decimals), keep names to letters/digits/_ , skip
+            // anything broken, and stop at a whole entry before the 30000-character limit (never cut one in half).
+            const out = []; let len = 0;
+            for (const o of map_objects.slice(0, 800)) {
+                // unusual characters are encoded: '-' becomes '_x2d_' (the website turns it back)
+                const raw = DEPLETED_RE.test(o.filename) && orig.get(o.x + '_' + o.y) || o.filename;   // a mined rock is saved as the rock
+                const name = String(raw || '').replace(/[^A-Za-z0-9_]/g, c => '_x' + c.charCodeAt(0).toString(16) + '_').slice(0, 60), x = Math.round(Number(o.x)), y = Math.round(Number(o.y));
+                if (!name || !/[A-Za-z0-9]/.test(name) || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+                const rec = [name, x, y, (o.contains_shadow_layer_images ? 's' : '') + (o.contains_lower_layer_images ? 'l' : '') + (o.contains_upper_layer_images ? 'u' : '')].join('|');
+                if (len + rec.length + 1 > 29900) break;
+                out.push(rec); len += rec.length + 1;
+            }
+            return out.join(';');
         } catch (e) { return ''; }
     }
     // Self-learning map: every map you visit is remembered on the website for everyone (world/maps).
@@ -452,7 +462,11 @@
             // the door is where the walk was heading (the spot you clicked), else where you were last
             const dest = [...recent].reverse().find(q => q.dest);
             const f = dest && Math.max(Math.abs(dest.dest[0] - from.tx), Math.abs(dest.dest[1] - from.ty)) <= 6 ? dest.dest : [from.tx, from.ty];
-            if (from && now - from.t < 1500 && walked && !jumped && !fought && !(last.map === 'unknown' || h.map === 'unknown'))
+            // going into / out of a building, cave or basement of the same map (m1002_1001 <-> m1002_1001_inside1) can't be a
+            // teleport, so it counts even when you clicked the door while standing right next to it
+            const base = m => (/^m\d+_\d+/.exec(m) || [''])[0];
+            const sameSpot = base(last.map) && base(last.map) === base(h.map);
+            if (from && now - from.t < 1500 && (walked || sameSpot) && !jumped && !fought && !(last.map === 'unknown' || h.map === 'unknown'))
                 doorPending = { a: last.map, f, b: h.map, at: now };
         }
         if (doorPending && h.map === doorPending.b && now - doorPending.at >= 350) {   // where you came out, once it has settled

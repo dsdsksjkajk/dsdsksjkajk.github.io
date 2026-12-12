@@ -230,8 +230,9 @@ function img(url) {
     if (!i) { i = new Image(); i.onerror = () => { i.bad = true; }; i.src = url; imgCache.set(url, i); }
     return i.complete && !i.bad && i.naturalWidth ? i : null;
 }
+// names with unusual characters arrive encoded by the script ('_x2d_' is '-')
 function parseObjects(str) {
-    return String(str || '').split(';').filter(Boolean).map(r => { const [f, x, y, layers] = r.split('|'); return { f, x: +x, y: +y, layers: layers || 'l' }; });
+    return String(str || '').split(';').filter(Boolean).map(r => { const [f, x, y, layers] = r.split('|'); return { f: String(f).replace(/_x([0-9a-f]{1,4})_/g, (m, h) => String.fromCharCode(parseInt(h, 16))), x: +x, y: +y, layers: layers || 'l' }; });
 }
 function parseLive(map, v) {
     if (minCode && v.v && v.v < minCode) return;   // from a script too old to trust
