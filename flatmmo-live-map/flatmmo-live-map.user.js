@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.1.0
+// @version      4.8.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -16,16 +16,29 @@
     if (window.__dsLiveMap) return;
     window.__dsLiveMap = true;
 
+    /* ---------------- version ----------------
+       Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
+       scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
+    const VERSION = '4.8.0';
+    const MIN_VERSION = '4.5.0';
+    const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
+
     /* ---------------- config (same values as config.js on the site) ---------------- */
     const API_KEY = 'AIzaSyCgRZrkeWgvkj_qXhnu8gZMIs0ItpVXgQ0';
     const DB_URL = 'https://flatmmo-live-map-default-rtdb.europe-west1.firebasedatabase.app';
     const MAP_URL = 'https://dsdsksjkajk.github.io/flatmmo-live-map/';
+    const SCRIPT_URL = MAP_URL + 'flatmmo-live-map.user.js';
     const SEND_EVERY_MS = 200;     // fastest send rate while moving (5 per second)
     const HEARTBEAT_MS = 20000;    // while standing still, one update every 20 s so the map knows you're online
     const HEAT_EVERY_MS = 30000;   // save "where I've been today" at most every 30 s
     const SCENE_EVERY_MS = 1000;   // NPCs and other players on your map: at most once a second
     const OBJECTS_EVERY_MS = 10000; // trees, rocks, ladders… on your map: at most every 10 s, only when they change
     const RT_KEY = 'dsLiveMap_fb_rt', PAUSE_KEY = 'dsLiveMap_paused', HEAT_KEY = 'dsLiveMap_heat';
+    const CLEAN_KEY = 'dsLiveMap_cleaned', HEATLOG_KEY = 'dsLiveMap_heatlog', DOORS_KEY = 'dsLiveMap_doors';
+    const CLEAN_EVERY_MS = 6 * 3600 * 1000;     // each browser tidies the database at most every 6 hours
+    const LIVE_STALE_MS = 2 * 60 * 1000;        // live scenes nobody has updated for 2 minutes
+    const PLAYER_GONE_MS = 14 * 24 * 3600 * 1000; // players not seen for 14 days (frees their name)
+    const HEAT_KEEP_DAYS = 3;                   // your own heatmap days older than this
 
     const DB = DB_URL.replace(/\/+$/, '');
     const keyFor = s => String(s).replace(/[.#$\[\]\/]/g, '_').slice(0, 60);
@@ -76,6 +89,14 @@
             try { await this.refreshNow(); } catch (e) { this.refresh = old; throw new Error("That code didn't work."); }
         },
     };
+
+    // Shared writes go out together with this browser's "last write" time, which the database rules use as a rate limit.
+    const SV = { '.sv': 'timestamp' };
+    async function writeWithThrottle(kind, path, value) {
+        const token = await A.getToken();
+        const body = { [path]: value, [`throttle/${A.uid}/${kind}`]: SV };
+        return fetch(`${DB}/.json?auth=${token}`, { method: 'PATCH', body: JSON.stringify(body) });
+    }
 
     /* ---------------- read state from the game ----------------
        Game globals (flatmmo.com/js/*.js): Globals.local_username, players[name], current_map,
@@ -150,7 +171,7 @@
                 const val = [...heat.maps[m]].join(' ').slice(0, 4000);
                 const r = await fetch(`${DB}/heat/${heat.day}/${encodeURIComponent(keyFor(m))}/${encodeURIComponent(keyFor(name))}.json?auth=${token}`,
                     { method: 'PUT', body: JSON.stringify(val) });
-                if (r.ok) heatDirty.delete(m);
+                if (r.ok) { heatDirty.delete(m); logHeat(heat.day, keyFor(m)); }
             }
         } catch (e) { /* try again later */ } finally { heatInFlight = false; }
     }
@@ -163,16 +184,39 @@
         try {
             const a = active_animations[username];
             if (!a) return '';
-            let folder = '';
+            let folder = '', frames = 1, speed = 50;
             const files = PARTS.map(p => {
+                if (a[p] && a[p].FRAMES > frames) { frames = a[p].FRAMES; speed = a[p].SPEED; }
                 const src = a[p] && a[p].images && a[p].images[0] && a[p].images[0].src || '';
                 const m = /animations\/([^/]+)\/(.+?)1\.png/.exec(src);
                 if (!m) return '';
                 folder = folder || m[1];
                 return m[2];
             });
-            return files.some(Boolean) ? (folder + ':' + files.join(',')).slice(0, 700) : '';
+            // "pose.frames.speed:part,part,…" (dots: the database rules allow them in live scenes) so the website can play the animation at the game's speed
+            const anim = folder + (frames > 1 ? `.${Math.min(frames, 99)}.${Math.min(Math.max(+speed || 0, 0), 999)}` : '');
+            return files.some(Boolean) ? (anim + ':' + files.join(',')).slice(0, 700) : '';
         } catch (e) { return ''; }
+    }
+    // what an NPC is doing right now: [animation, frames, speed], read from its animation sheet (images/npcs/<name>_<anim>1.png)
+    function npcAnim(n) {
+        try {
+            const a = n.animation || {};
+            const src = (a.images && a.images[0] && a.images[0].src) || '';
+            const m = /npcs\/(.+?)1\.png/.exec(src);
+            let anim = a.animation_name || (m && m[1].startsWith(n.name + '_') ? m[1].slice(n.name.length + 1) : 'stand');
+            anim = String(anim).replace(/[^A-Za-z0-9_]/g, '').slice(0, 30) || 'stand';
+            const frames = Math.min(Math.max(parseInt(a.FRAMES, 10) || 2, 1), 99), speed = Math.min(Math.max(parseInt(a.SPEED, 10) || 50, 0), 999);
+            return [anim, frames, speed];
+        } catch (e) { return ['stand', 2, 50]; }
+    }
+    // for the hover card on the website: shown name, hp, max hp, and flags (a = aggressive, c = in combat, s = shiny)
+    function npcInfo(n) {
+        try {
+            const label = String(n.label || '').replace(/[^A-Za-z0-9_.' -]/g, '').slice(0, 30);
+            const hp = Math.max(0, Math.min(999999, parseInt(n.hp, 10) || 0)), mhp = Math.max(0, Math.min(999999, parseInt(n.max_hp, 10) || 0));
+            return [label, hp, mhp, (n.is_aggressive ? 'a' : '') + (n.in_combat ? 'c' : '') + (n.is_shiny ? 's' : '')];
+        } catch (e) { return ['', 0, 0, '']; }
     }
     function sceneOf(me) {
         const ts = (typeof TILE_SIZE === 'number' && TILE_SIZE > 0) ? TILE_SIZE : 64;
@@ -180,6 +224,7 @@
         try {
             npcList = Object.values(npcs).filter(n => n && !n.is_hidden).slice(0, 80).map(n => [
                 String(n.uuid).slice(0, 8), n.name, r2(n.client_x / ts), r2(n.client_y / ts), n.width || 1, n.height || 1, n.is_facing_left ? 1 : 0,
+                ...npcAnim(n), ...npcInfo(n),
             ].join('|')).join(';').slice(0, 12000);
         } catch (e) { /* no npcs */ }
         try {
@@ -202,15 +247,20 @@
     async function noteMap(s, token) {
         const key = s.map + '|' + s.area;
         if (mapsNoted.has(key)) return;
-        const r = await fetch(`${DB}/world/maps/${encodeURIComponent(keyFor(s.map))}.json?auth=${token}`,
-            { method: 'PUT', body: JSON.stringify({ t: { '.sv': 'timestamp' }, area: s.area || '' }) });
+        const r = await writeWithThrottle('maps', `world/maps/${keyFor(s.map)}`, { t: SV, area: s.area || '' });
         if (r.ok) mapsNoted.add(key);
     }
     let sceneAt = 0, sceneLast = '', sceneInFlight = false, lookLast = '', objectsSent = {}, objectsAt = 0;
+    // When you go through a door, the game swaps the map name and the room's objects at slightly different moments.
+    // So after a map change, wait until the objects have really switched over (or long enough that they must have).
+    let curMap = null, mapSince = 0, objectsAtChange = '', objsLast = '', objsSince = 0;
     async function shareScene(s) {
         if (sceneInFlight) return;
         sceneInFlight = true;
         try {
+            if (s.map !== curMap) { curMap = s.map; mapSince = Date.now(); objectsAtChange = objectsOf(); }
+            const since = Date.now() - mapSince;
+            if (since < 1500) return;   // let the new map finish loading before sharing anything about it
             const token = await A.getToken();
             const mapKey = encodeURIComponent(keyFor(s.map));
             await noteMap(s, token);
@@ -222,17 +272,75 @@
             const sc = sceneOf(Globals.local_username), key = sc.npcs + '#' + sc.others;
             if (Date.now() - sceneAt > SCENE_EVERY_MS && (key !== sceneLast || Date.now() - sceneAt > 10000)) {
                 sceneAt = Date.now();
-                const r = await fetch(`${DB}/world/live/${mapKey}.json?auth=${token}`,
-                    { method: 'PUT', body: JSON.stringify({ t: { '.sv': 'timestamp' }, npcs: sc.npcs, others: sc.others }) });
+                const r = await writeWithThrottle('live', `world/live/${keyFor(s.map)}`, { t: SV, v: vcode(VERSION), npcs: sc.npcs, others: sc.others });
                 if (r.ok) sceneLast = key;
             }
             const objs = objectsOf();
-            if (objs && objectsSent[s.map] !== objs && Date.now() - objectsAt > OBJECTS_EVERY_MS) {
+            if (objs !== objsLast) { objsLast = objs; objsSince = Date.now(); }
+            const steady = Date.now() - objsSince > 2500;              // a door swap never sits still this long
+            const switched = objs !== objectsAtChange || since > 8000;   // same list as the map we just left? not yet
+            if (objs && steady && switched && since > 3000 && objectsSent[s.map] !== objs && Date.now() - objectsAt > OBJECTS_EVERY_MS) {
                 objectsAt = Date.now();
-                const r = await fetch(`${DB}/world/objects/${mapKey}.json?auth=${token}`, { method: 'PUT', body: JSON.stringify(objs) });
+                const r = await writeWithThrottle('props', `world/props/${keyFor(s.map)}`, objs);
                 if (r.ok) objectsSent[s.map] = objs;
             }
         } catch (e) { /* try again next tick */ } finally { sceneInFlight = false; }
+    }
+
+    /* ---------------- update check: compare with the copy hosted on GitHub ---------------- */
+    let updateRequired = false, latestVersion = null;
+    async function checkVersion() {
+        try {
+            const txt = await (await fetch(SCRIPT_URL + '?t=' + Date.now(), { cache: 'no-store' })).text();
+            const latest = (/@version\s+([\d.]+)/.exec(txt) || [])[1];
+            const min = (/MIN_VERSION\s*=\s*'([\d.]+)'/.exec(txt) || [])[1];
+            latestVersion = latest && vcode(latest) > vcode(VERSION) ? latest : null;
+            const mustUpdate = !!(min && vcode(min) > vcode(VERSION));
+            if (mustUpdate && !updateRequired) markOffline();
+            updateRequired = mustUpdate;
+            if (updateRequired) setStatus('bad', 'Update needed: click here');
+            renderBox();
+        } catch (e) { /* offline or GitHub down: try again later */ }
+    }
+
+    /* ---------------- tidying the database (the free plan has no server jobs, so the scripts do it) ---------------- */
+    function logHeat(day, mapKey) {
+        try {
+            const log = JSON.parse(localStorage.getItem(HEATLOG_KEY) || '{}');
+            (log[day] = log[day] || []).includes(mapKey) || log[day].push(mapKey);
+            localStorage.setItem(HEATLOG_KEY, JSON.stringify(log));
+        } catch (e) { /* ignore */ }
+    }
+    async function cleanUp(myName) {
+        try {
+            if (Date.now() - (+localStorage.getItem(CLEAN_KEY) || 0) < CLEAN_EVERY_MS) return;
+            localStorage.setItem(CLEAN_KEY, String(Date.now()));
+        } catch (e) { return; }
+        try {
+            const token = await A.getToken(), now = Date.now();
+            const get = async q => { const r = await fetch(`${DB}/${q}${q.includes('?') ? '&' : '?'}auth=${token}`); return r.ok ? (await r.json()) || {} : {}; };
+            const remove = async (path, keys) => {   // one request deletes many children
+                if (!keys.length) return;
+                const body = {}; for (const k of keys) body[k] = null;
+                await fetch(`${DB}/${path}.json?auth=${token}`, { method: 'PATCH', body: JSON.stringify(body) });
+            };
+            const byTime = (path, before) => get(`${path}.json?orderBy=${encodeURIComponent('"t"')}&endAt=${before}`);
+            // 1. live scenes for maps nobody is on any more
+            await remove('world/live', Object.keys(await byTime('world/live', now - LIVE_STALE_MS)));
+            // 2. players gone for two weeks (never yourself)
+            await remove('players', Object.keys(await byTime('players', now - PLAYER_GONE_MS)).filter(k => k !== keyFor(myName)));
+            // 3. the old map objects (world/objects), replaced by world/props
+            await remove('world/objects', Object.keys(await get('world/objects.json?shallow=true')));
+            // 4. your own heatmap days older than a few days
+            const log = JSON.parse(localStorage.getItem(HEATLOG_KEY) || '{}');
+            const cutoff = new Date(now - HEAT_KEEP_DAYS * 864e5).toISOString().slice(0, 10);
+            for (const day of Object.keys(log)) {
+                if (day >= cutoff) continue;
+                await remove(`heat/${day}`, log[day].map(m => `${m}/${keyFor(myName)}`));
+                delete log[day];
+            }
+            localStorage.setItem(HEATLOG_KEY, JSON.stringify(log));
+        } catch (e) { console.warn('[live map] clean-up', e); }
     }
 
     /* ---------------- send loop ---------------- */
@@ -241,21 +349,99 @@
 
     async function put(state, retried) {
         const token = await A.getToken();
-        const body = Object.assign({}, state, { uid: A.uid, online: true, t: { '.sv': 'timestamp' } });
+        const body = Object.assign({}, state, { uid: A.uid, online: true, v: vcode(VERSION), t: { '.sv': 'timestamp' } });
         const r = await fetch(`${DB}/players/${encodeURIComponent(keyFor(state.name))}.json?auth=${token}`, { method: 'PUT', body: JSON.stringify(body) });
         if (r.status === 401 && !retried) {
             const j = await r.json().catch(() => ({}));
             if (/expired/i.test(j.error || '')) { A.expires = 0; return put(state, true); }
+            // A brand-new name has to be claimed together with the name rate limit (one new name per 10 minutes).
+            const existing = await (await fetch(`${DB}/players/${encodeURIComponent(keyFor(state.name))}.json`)).json().catch(() => null);
+            if (!existing) {
+                const r2 = await writeWithThrottle('name', `players/${keyFor(state.name)}`, body);
+                if (r2.ok) return;
+                const e = new Error('You can only claim a new name every 10 minutes. Try again shortly.'); e.taken = true; throw e;
+            }
             const e = new Error('That name is being used by another browser. Use a transfer code, or wait an hour.'); e.taken = true; throw e;
         }
         if (!r.ok) throw new Error('Map server said HTTP ' + r.status);
     }
 
+    /* ---------------- doors: learn which spot leads where ----------------
+       When the map changes while you're walking, note "tile on map A -> tile on map B". Teleports (scrolls, books,
+       worship, /stuck) and deaths must not count, so a change only counts if:
+         - you were walking in the second before it (teleports are cast standing still),
+         - you weren't fighting or dead in the last few seconds,
+         - your position didn't jump around on the old map first.
+       It's kept in this browser and only shared once the same door has been seen twice; the website also wants a
+       second player (or lots of uses) before it believes it. */
+    const DOOR_SAMPLE_MS = 150;
+    let doorBook = {};   // "A>B" -> [{ f: [x, y], to: [x, y], n, sent }]
+    try { doorBook = JSON.parse(localStorage.getItem(DOORS_KEY) || '{}') || {}; } catch (e) { doorBook = {}; }
+    const doorDirty = new Set();
+    let hist = [], doorPending = null, doorLastWrite = 0;
+    const near = (a, b) => Math.abs(a[0] - b[0]) <= 1 && Math.abs(a[1] - b[1]) <= 1;
+    const tdist = (a, b) => Math.max(Math.abs(a.tx - b.tx), Math.abs(a.ty - b.ty));
+    function doorSample() {
+        if (paused || updateRequired) return;
+        const s = readState(); if (!s) return;
+        const me = g(() => players[Globals.local_username], null); if (!me) return;
+        const now = Date.now();
+        const h = { map: s.map, tx: s.tx, ty: s.ty, t: now,
+            walk: Array.isArray(me.client_pathing) && me.client_pathing.length > 0,
+            fight: me.in_combat_ticker > 0 || (s.hp !== undefined && s.hp <= 0) };
+        const last = hist[hist.length - 1];
+        hist.push(h); hist = hist.filter(q => now - q.t < 6000);
+        if (last && h.map !== last.map) {
+            doorPending = null;
+            const before = hist.filter(q => q.map === last.map && now - q.t < 2500);
+            let i = before.length - 1;
+            if (i > 0 && tdist(before[i], before[i - 1]) > 2) i--;   // the tile can switch a moment before the map name
+            const from = before[i];
+            const recent = before.slice(0, i + 1).filter(q => q.t >= from.t - 1200);
+            const jumped = recent.some((q, k) => k > 0 && tdist(q, recent[k - 1]) > 2);
+            const walked = recent.some((q, k) => q.walk || (k > 0 && tdist(q, recent[k - 1]) >= 1));
+            const fought = hist.some(q => q.fight && now - q.t < 5000);
+            if (from && now - from.t < 1500 && walked && !jumped && !fought && !(last.map === 'unknown' || h.map === 'unknown'))
+                doorPending = { a: last.map, f: [from.tx, from.ty], b: h.map, at: now };
+        }
+        if (doorPending && h.map === doorPending.b && now - doorPending.at >= 350) {   // where you came out, once it has settled
+            noteDoor(doorPending.a, doorPending.f, doorPending.b, [h.tx, h.ty]);
+            doorPending = null;
+        }
+    }
+    function noteDoor(a, f, b, to) {
+        const key = a + '>' + b;
+        const list = doorBook[key] || (doorBook[key] = []);
+        let c = list.find(q => near(q.f, f) && near(q.to, to));
+        if (c) c.n++; else { c = { f, to, n: 1 }; list.push(c); }
+        list.sort((p, q) => q.n - p.n); list.length = Math.min(list.length, 6);
+        const keys = Object.keys(doorBook);
+        if (keys.length > 500) delete doorBook[keys.find(k => k !== key)];
+        try { localStorage.setItem(DOORS_KEY, JSON.stringify(doorBook)); } catch (e) { /* storage full or blocked */ }
+        if (c.n >= 2 && (!c.sent || c.n >= c.sent * 2)) doorDirty.add(key);   // share at 2, 4, 8… uses
+    }
+    async function shareDoors() {
+        if (!lastSent || !doorDirty.size || Date.now() - doorLastWrite < 6000) return;
+        const key = doorDirty.values().next().value;
+        const [a, b] = key.split('>');
+        const good = (doorBook[key] || []).filter(q => q.n >= 2).slice(0, 4);
+        doorDirty.delete(key);
+        if (!good.length || !A.uid) return;
+        doorLastWrite = Date.now();
+        const val = good.map(q => [q.f[0], q.f[1], q.to[0], q.to[1], Math.min(q.n, 9999)].join('|')).join(';');
+        try {
+            const r = await writeWithThrottle('links', `world/links/${keyFor(a)}/${keyFor(b)}/${A.uid}`, val);
+            if (r.ok) { for (const q of good) q.sent = q.n; try { localStorage.setItem(DOORS_KEY, JSON.stringify(doorBook)); } catch (e) { /* fine */ } }
+            else doorDirty.add(key);
+        } catch (e) { doorDirty.add(key); }
+    }
+    for (const [key, list] of Object.entries(doorBook)) if (list.some(q => q.n >= 2 && (!q.sent || q.n >= q.sent * 2))) doorDirty.add(key);
+
     const changed = (a, b) => !b || a.x !== b.x || a.y !== b.y || a.map !== b.map || a.path !== b.path
         || a.act !== b.act || a.area !== b.area || a.hp !== b.hp || a.lvl !== b.lvl || a.fl !== b.fl;
 
     async function tick() {
-        if (paused || inFlight || Date.now() < backoffUntil) return;
+        if (paused || updateRequired || inFlight || Date.now() < backoffUntil) return;
         const s = readState();
         if (!s) return setStatus('wait', 'Waiting for the game to load…');
         noteHeat(s);
@@ -310,7 +496,8 @@
         <h4>live map</h4>
         <div>Your dot is <b class="state"></b> on the public map.</div>
         <p class="m status"></p>
-        <div style="margin-top:8px"><button data-a="pause"></button><button data-a="open">Open map</button></div>
+        <p class="m upd" hidden></p>
+        <div style="margin-top:8px"><button data-a="pause"></button><button data-a="open">Open map</button><button data-a="update" hidden>Update</button></div>
         <h5>Moving to another browser or PC?</h5>
         <div><button data-a="copy">Copy transfer code</button><button data-a="use">Use a code</button></div>
         <div class="usebox" hidden><input class="code" placeholder="Paste the code from your other browser"><button data-a="apply">Apply</button></div>
@@ -319,7 +506,10 @@
       <div class="pill" title="FlatMMO live map"><span class="d"></span><span class="t">Live map</span></div>`;
     const $ = sel => root.querySelector(sel);
     const tmsg = (t, cls) => { $('.tmsg').textContent = t; $('.tmsg').className = 'm tmsg ' + (cls || ''); };
-    $('.pill').onclick = () => { $('.box').hidden = !$('.box').hidden; renderBox(); };
+    $('.pill').onclick = () => {
+        if (updateRequired) { window.open(SCRIPT_URL, '_blank', 'noopener'); return; }   // Tampermonkey shows its update page
+        $('.box').hidden = !$('.box').hidden; renderBox();
+    };
     $('[data-a=open]').onclick = () => {
         const name = g(() => Globals.local_username, '');
         window.open(MAP_URL + (name ? '?follow=' + encodeURIComponent(name) : ''), '_blank', 'noopener');
@@ -337,6 +527,7 @@
             tmsg('Copied. Paste it with "Use a code" in the other browser. Keep it private: it lets that browser move your dot.', 'good');
         } catch (e) { tmsg("Couldn't copy: " + e.message, 'bad'); }
     };
+    $('[data-a=update]').onclick = () => window.open(SCRIPT_URL, '_blank', 'noopener');
     $('[data-a=use]').onclick = () => { $('.usebox').hidden = !$('.usebox').hidden; };
     $('[data-a=apply]').onclick = async () => {
         const code = $('.code').value;
@@ -358,7 +549,11 @@
         $('.status').textContent = text;
     }
     function renderBox() {
-        $('.state').textContent = paused ? 'hidden' : 'shown';
+        const upd = updateRequired ? 'This version is too old to share. Update to keep your dot on the map.'
+            : latestVersion ? `Update available: ${VERSION} → ${latestVersion}` : '';
+        $('.upd').textContent = upd; $('.upd').hidden = !upd; $('.upd').className = 'm upd ' + (updateRequired ? 'bad' : 'good');
+        $('[data-a=update]').hidden = !upd;
+        $('.state').textContent = updateRequired ? 'not shared' : paused ? 'hidden' : 'shown';
         $('[data-a=pause]').textContent = paused ? 'Show me' : 'Hide me';
         $('.status').textContent = statusText;
     }
@@ -369,7 +564,12 @@
     setStatus(paused ? 'off' : 'wait', paused ? 'Hidden from the map' : 'Starting…');
     renderBox();
     setInterval(tick, SEND_EVERY_MS);
+    setInterval(doorSample, DOOR_SAMPLE_MS);
+    setInterval(shareDoors, 2000);
     window.addEventListener('pagehide', markOffline);
+    checkVersion(); setInterval(checkVersion, 30 * 60 * 1000);
+    // tidy the database a few minutes in (random, so not everyone does it at once)
+    setTimeout(function tryClean() { if (lastSent) cleanUp(lastSent.name); else setTimeout(tryClean, 60000); }, (2 + Math.random() * 4) * 60000);
 
     // Debug: type dsLiveMap.state() in the console to see what would be sent.
     window.dsLiveMap = { state: readState };

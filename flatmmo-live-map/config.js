@@ -42,12 +42,14 @@ window.LIVE_CONFIG = {
     { x: [1000, 1015], y: [986, 992],   dx: 1,  dy: 7 },     // docks & piers: join under the south coast (m1007_999)
     { x: [1000, 1015], y: [976, 985],   dx: -1, dy: 17 },    // small island: under the piers
     { x: [1000, 1020], y: [960, 975],   dx: -1, dy: 20 },    // desert: under the island
+    { suffix: 'phantos', x: [995, 1015], y: [1005, 1015], dx: 0, dy: -4 },  // Phantos (cemetery): north of the Ghost Mansion gate (m1004_1004_ghost_mansion)
     { x: [1005, 1025], y: [1136, 1160], dx: -1, dy: -147 },  // Frostvale: its train station (m1013_1140) sits where the desert railway turns north (m1013_972, by the Jafa outpost)
   ],
   // Underground layers. Each map is drawn on its layer right under the map it belongs to (m1000_1000_hell2 sits under m1000_1000).
-  // Any map named like mX_Y_something (except house interiors, "_insideN") that isn't listed goes on layer 1 automatically
-  // (names with "sewer" go on "1 sewers"). Hell levels (_hellN) get their level. List a map here to choose its layer;
-  // a value like '1 sewers' makes a separate dropdown entry for places at the same depth that would overlap.
+  // Maps named mX_Y_word: underground words (sewer, under, cave, mine, hideout, hell…) go on a layer automatically
+  // (sewers on "1 sewers", hell levels on their level). Rooms (insideN, bank, mayor, shop…) get their own small view.
+  // Anything else (ghost_mansion, phantos, mount_frostvale…) becomes its own named area in the dropdown.
+  // List a map here to choose its layer; a value like '1 sewers' makes a separate entry for places that would overlap.
   underground: {
     // The Mine (Everbrook). 1st floor is the surface map m1002_1000 (Dwarf Salesman, furnace).
     m1002_1000_inside1: 1,          // 2nd floor (iron, silver, giant ore)
@@ -63,6 +65,23 @@ window.LIVE_CONFIG = {
     m1002_1000_sewers: '1 sewers', m1002_1001_sewers: '1 sewers', m1002_999_sewers: '1 sewers',
     m1003_999_sewers: '1 sewers', m1004_999_sewers: '1 sewers', m1001_999_under: '1 sewers',
   },
+  // Named maps already known (rooms, underground places, named areas). More are learned automatically as people play.
+  namedMaps: [
+    'm1001_1000_charcoal', 'm1001_1001_inside1', 'm1001_1001_inside2', 'm1001_1002_inside1', 'm1001_999_inside1',
+    'm1002_1000_inside1', 'm1002_1000_sewers', 'm1002_1001_inside1', 'm1002_1001_inside2', 'm1002_1001_prospecting',
+    'm1002_1001_sewers', 'm1002_1002_ghost_mansion', 'm1002_1002_inside1', 'm1002_1003_ghost_mansion',
+    'm1002_1004_ghost_mansion', 'm1002_999_sewers', 'm1003_1003_ghost_mansion', 'm1003_1009_phantos_mansion',
+    'm1003_999_sewers', 'm1004_1003_ghost_mansion', 'm1004_1004_ghost_mansion', 'm1004_1009_phantos',
+    'm1004_1009_phantos_mansion', 'm1004_1010_phantos_mansion', 'm1004_1011_phantos_mansion', 'm1004_999_sewers',
+    'm1005_1000_bundle_reward', 'm1005_1000_inside', 'm1005_1009_phantos', 'm1009_1002_bank', 'm1009_1002_mayor',
+    'm1011_1002_under_light', 'm1011_970_bank', 'm1013_1142_cave', 'm1013_1143_bank', 'm1013_1143_nf',
+    'm1013_1144_mount_frostvale', 'm1013_1145_mount_frostvale', 'm1013_1145_mount_frostvale_inside',
+    'm1013_1146_mount_frostvale', 'm1013_1147_mount_frostvale', 'm1013_1148_mount_frostvale',
+    'm1013_1149_mount_frostvale', 'm1013_1150_mount_frostvale', 'm1013_1151_mount_frostvale_agility',
+    'm1013_1152_mount_frostvale_agility', 'm1015_1143_cave', 'm1016_1143_cave'
+  ],
+  // Named areas to show together as one (their maps line up once moved by "shifts").
+  zoneJoin: { phantos: 'ghost_mansion' },
   // Labels shown on the underground layers (and in the player list) for these maps.
   placeNames: {
     m1000_1000_hell: 'Hell 1', m1000_1000_hell2: 'Hell 2', m1000_1000_hell3: 'Hell 3', m1000_1000_hell4: 'Hell 4', m1000_1000_hell5: 'Hell 5',

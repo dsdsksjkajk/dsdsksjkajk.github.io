@@ -40,13 +40,15 @@ The **Live map** pill sits in the bottom-left corner, next to the Art button:
 
 - **World view**: the outdoor maps (`mXXXX_YYYY`) are stitched together. A higher map y number is further north. Use **map** to zoom to the selected player's map, **world** to see their whole region, and drag or pinch to move around.
 - **Surface and layers**: the surface is one connected world, from the volcano in the north, through the jungle and the mainland, then the docks, the island and the desert in the south, with Frostvale joined on where the desert railway turns north by the Jafa outpost (the train ride in the game). The dropdown switches between **Surface** and **Layer 1, 2, 3…** (underground). Underground maps are drawn right under the surface map they belong to: the Mine (2nd floor, Kiln Room and Prospecting Area on Layer 1, Gem Mine on Layer 2), hell (layers 1–5), the thieves hideout, the Frostvale caves, and the sewers (their own "Layer 1 · Sewers" entry, because they sit under the same maps as the mine), with the surface shown faintly for orientation. Any unlisted underground map shows up on Layer 1 automatically the first time a player goes there. Maps that aren't listed in `config.js` are learned for good: the first time anyone with the script enters a map, it's saved with its area name in `world/maps/`, and the website loads every learned map on start, even with nobody online. In `config.js`, `shifts` joins blocks that are numbered far away, `underground` lists layers (hell levels and names like hideout, sewers, cave and mine are picked up on their own), and `regionNames` names areas.
-- **Sprites**: zoom in and the map looks like the game. Trees, rocks, ladders and other map objects are drawn, plus NPCs and monsters where they stand, and players as their actual character with their gear (from `looks/`). Everything comes from the game's own images. Objects are saved per map (`world/objects/`) the first time someone with the script visits, so the map fills in as people play. NPCs and nearby players are sent about once a second for each map where someone with the script is (`world/live/`).
+- **Sprites**: zoom in and the map looks like the game. Trees, rocks, ladders and other map objects are drawn, plus NPCs and monsters where they stand, and players as their actual character with their gear (from `looks/`). Everything comes from the game's own images. Objects are saved per map (`world/props/`) the first time someone with the script visits, so the map fills in as people play. The script waits for a map change to settle first (door transitions swap the map name and the objects at slightly different moments). The older `world/objects/` had indoor objects mixed into outdoor maps; the scripts now delete it automatically. NPCs and nearby players are sent about once a second for each map where someone with the script is (`world/live/`).
 - **Nearby players**: people without the script are shown while they're on the same map as someone who has it, just like in-game. They get no trail, heatmap or list entry, and disappear about 15 s after nobody with the script is there.
+- **Search**: the box above the player list filters as you type, matching names, places, maps and activities (try "frostvale" or "fishing"). Enter follows the top match, Esc clears it, and / jumps to the box from anywhere.
 - **Crowded spots**: when name tags would overlap, they fold into one tag like **name +5**. The selected player always keeps their own tag. Click the tag to see everyone standing there, and click a name to follow them. Clicking any single name tag also follows that player. Tags that don't overlap look and work exactly as before.
+- **Named areas**: maps called `mX_Y_word` are sorted into three kinds. Underground places (hell, sewers, caves, the mine, hideouts, "under…") go on the layers. Single rooms (houses, banks, the mayor, shops) get their own small view. Named areas (Ghost Mansion with its cemetery, Mount Frostvale Path, Phantos Mansion…) each get their own entry in the dropdown, laid out by their map numbers. A learned map only appears once its picture loads, so glitched names are ignored. In `config.js`, a `shifts` rule with `suffix` moves just one named area, `zoneJoin` shows two named areas as one, and `namedMaps` lists the ones already known.
 - **Inside buildings**: players indoors get their own view, and show as a hollow marker on the overworld.
 - **Area names** come from the game's town label. **Activity** (walking, fishing, fighting…), HP and total level appear in the list.
 - **Planned route**: a dashed line to where someone is walking, ending in ✕.
-- **Trails**: the last ~400 steps of everyone you've watched since opening the page.
+- **Trails**: the last ~400 steps of everyone you've watched since opening the page. The followed player's trail is bright orange and everyone else's is faint blue. The **trails** button cycles between **all**, **one** (only the followed player) and **off**, and the page remembers your choice.
 - **heat** shows the tiles people have walked on today (UTC). The userscript saves this at most every 30 s.
 - **Follow links**: `…/flatmmo-live-map/?follow=NAME`. Clicking a player updates the address bar, and **copy link** copies it.
 - **Hub**: the live map's tag shows how many people are online.
@@ -59,6 +61,83 @@ The **Live map** pill sits in the bottom-left corner, next to the Art button:
 - Heatmap entries (`heat/DAY/MAP/NAME`) and character looks (`looks/NAME`) can only be written by whoever owns that player name.
 - `world/` (map objects, NPCs, nearby players) can be written by any browser running the script, with size limits and server timestamps.
 - Timestamps come from the server, only known fields are accepted, and coordinates must be sensible numbers.
+
+## Script versions and forcing updates
+
+The hosted `flatmmo-live-map.user.js` is the single source of truth. Its `@version` is the latest version, and `MIN_VERSION` (near the top) is the oldest version allowed to share.
+- When you publish a new version, bump `@version` and `VERSION` together. Players' scripts check GitHub every 30 minutes and show **Update available** in their panel.
+- If an old version causes problems, raise `MIN_VERSION`. Older scripts stop sharing, their pill turns red ("Update needed: click here"), and the website keeps their data off the map, listing them as "update script".
+- Players on scripts from before version checks (4.3.0 and older) get an "old script" tag in the list.
+
+## Alerts
+
+Press **alerts** (bottom bar) to set them up:
+- **Friends:** press ☆ next to a player in the list (or type a name). You get an alert when they come online, and optionally when they go offline.
+- **Places:** type a place (Everbrook, Hell 2, Ghost Mansion… suggestions come from known places). You get an alert when anyone arrives there, including someone who comes online there.
+
+Alerts appear at the top right (click one to follow that player), with a short sound if it's turned on. While the tab is in the background, the tab title shows a count, and desktop notifications can be turned on (the browser asks for permission). Nothing is announced for the first few seconds after the page opens, so you're not flooded with everyone already online.
+
+Alerts run in the page, so they only work while the map is open somewhere. The list is saved in that browser (localStorage `dsLiveMap_alerts`). Nothing is stored in Firebase.
+
+## Hover cards
+
+Point at a character or a door on the map (on phones: tap it) to see a small card:
+- **players with the script:** what they're doing, where (tile), total level, an HP bar, online or offline and when last seen. Click to follow them.
+- **nearby players without the script:** name and where they are.
+- **NPCs:** their shown name, an HP bar, and whether they're **aggressive**, **in combat** or **shiny**. Script 4.8.0 sends these; older scripts only give the name.
+- **doors:** where they lead.
+
+## Animated characters
+
+Players and NPCs move on the map like in the game: walking (4 frames), attacking, skilling, and NPCs standing and walking. The script sends each character's current animation with its frame count and speed (looks: `walk.4.5:body_…`; NPCs in live scenes: `…|stand|2|50`). The website plays it at the game's own pace: the next frame once "speed" screen refreshes have passed, and never faster than the game's 100 ms tick. Characters start at different points so crowds don't move in lockstep. Offline players stand still.
+
+Older scripts (4.6.0 and before) still show: their characters play the game's default standing animation.
+
+## Searching for places
+
+The search box finds places as well as players: type **bank**, **anvil**, **iron**, **fishing**, **mining**, **woodcutting**, **Everbrook**, **hell**… Results come from:
+- **map objects** players' scripts saved (`world/props`). Depleted or opened versions count as the same thing, and all bankers and bank chests count as "bank". Each kind also has extra words (an iron rock is also *mining*/*ore*, a shrimp spot is also *fishing*).
+- **NPCs** seen while the page is open,
+- **areas**: town and area names, hell levels and other layers, and named zones.
+
+All saved objects are downloaded the first time someone types in the search box (they're small), and again at most every 5 minutes. Click a result (or press Enter) to jump there. The matching objects pulse for a few seconds. Places only appear once someone with the script has been there.
+
+## Doors and joins (learned from players)
+
+The script watches for map changes and learns **doors** (this tile on map A leads to that tile on map B) and **joins** (walking off one map's edge onto another).
+
+Teleports must not count: teleport scrolls and books, worship teleports, /stuck and deaths. So a map change is only noted if:
+- you were walking in the second before it (teleports are cast standing still),
+- you weren't fighting or dead in the last 5 seconds,
+- your position didn't jump on the old map just before.
+
+Your browser keeps these to itself and only shares a door after you've used the **same** one twice (`world/links/<from>/<to>/<your id>`).
+
+The website shows a door once **two players** agree on it (same tiles, give or take one), or one player has used it **4 or more times**. Doors appear as small amber doorway icons when zoomed in, with "→ where it goes" when zoomed further. Click one to jump to the other side. Someone inside a building is now drawn on its door instead of in the middle of the map.
+
+Joins move whole blocks of maps, so they always need **two players**, and are skipped if they would put maps on top of maps already placed. Blocks already joined in config.js `shifts` are left alone; joins only help with new areas nobody has placed yet.
+
+## Abuse protection
+
+Anyone can get an anonymous login with the public API key, so the rules guard the shared data:
+- **Rate limits.** Every shared write must include that browser's "last write" time (`throttle/<uid>/…`), and the rules refuse writes that come too soon: live scenes every 0.6 s, learned maps every 0.8 s, map objects every 3 s, door reports every 5 s, and one new player name per 10 minutes.
+- **Strict formats.** Map objects and live scenes must look exactly like what the game produces, so no HTML or junk text. A player's name must match their entry.
+- **No vandal deletes.** Map objects and learned maps can't be deleted. Live scenes only once they're 2 minutes stale, and players only by themselves or after 14 days idle.
+- **Website caps.** At most 120 NPCs and 80 nearby players per scene, and 300 rows in the list (search still finds everyone).
+
+**Recommended:** in Firebase, go to **Authentication → Settings → Sign-up quota** and lower how many new accounts one IP address can create per hour (for example 10). That stops someone creating lots of anonymous logins to get around the per-login limits.
+
+## Automatic clean-up
+
+The free plan can't run server jobs, so the scripts tidy up. Each browser does it at most every 6 hours, a few random minutes after the game loads:
+- live scenes (NPCs / nearby players) for maps nobody has updated for 2 minutes,
+- players not seen for 14 days (this also frees their name),
+- the old `world/objects` (replaced by `world/props`),
+- its own heatmap tiles older than 3 days.
+
+## Keeping downloads small
+
+Each viewer only downloads NPCs, nearby players and map objects for the maps on their screen, and only when zoomed in far enough to see sprites. Maps that scroll off are dropped after a few seconds. The player list, dots, character looks and the list of learned maps are small and always loaded.
 
 ## Free plan limits (Spark)
 

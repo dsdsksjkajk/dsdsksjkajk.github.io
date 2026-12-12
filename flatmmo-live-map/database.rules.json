@@ -6,8 +6,8 @@
         "t"
       ],
       "$name": {
-        ".write": "auth != null && (!data.exists() || data.child('uid').val() === auth.uid || data.child('t').val() < now - 3600000)",
-        ".validate": "newData.hasChildren(['uid', 'name', 'map', 'x', 'y', 't']) && newData.child('uid').val() === auth.uid && newData.child('t').val() === now && $name.length <= 40",
+        ".write": "auth != null && ((newData.exists() && (!data.exists() || data.child('uid').val() === auth.uid || data.child('t').val() < now - 3600000)) || (!newData.exists() && (data.child('uid').val() === auth.uid || data.child('t').val() < now - 1209600000)))",
+        ".validate": "newData.hasChildren(['uid', 'name', 'map', 'x', 'y', 't']) && newData.child('uid').val() === auth.uid && newData.child('t').val() === now && $name.length <= 40 && newData.child('name').val() === $name && (data.exists() || newData.parent().parent().child('throttle').child(auth.uid).child('name').val() === now)",
         "uid": {
           ".validate": "newData.isString()"
         },
@@ -56,6 +56,9 @@
         "fl": {
           ".validate": "newData.isBoolean()"
         },
+        "v": {
+          ".validate": "newData.isNumber()"
+        },
         "$other": {
           ".validate": false
         }
@@ -83,32 +86,37 @@
       ".read": true,
       "objects": {
         "$map": {
-          ".write": "auth != null",
-          ".validate": "newData.isString() && newData.val().length <= 30000 && $map.length <= 60"
+          ".write": "auth != null && !newData.exists()"
         }
       },
       "live": {
         "$map": {
-          ".write": "auth != null",
-          ".validate": "newData.hasChildren(['t']) && newData.child('t').val() === now && $map.length <= 60",
+          ".write": "auth != null && (newData.exists() || data.child('t').val() < now - 120000)",
+          ".validate": "newData.hasChildren(['t']) && newData.child('t').val() === now && $map.length <= 60 && newData.parent().parent().parent().child('throttle').child(auth.uid).child('live').val() === now",
           "t": {
             ".validate": "newData.isNumber()"
           },
           "npcs": {
-            ".validate": "newData.isString() && newData.val().length <= 12000"
+            ".validate": "newData.isString() && newData.val().length <= 12000 && newData.val().matches(/^[A-Za-z0-9_.|;' -]*$/)"
           },
           "others": {
-            ".validate": "newData.isString() && newData.val().length <= 20000"
+            ".validate": "newData.isString() && newData.val().length <= 20000 && newData.val().matches(/^[A-Za-z0-9_.|;:,' -]*$/)"
+          },
+          "v": {
+            ".validate": "newData.isNumber()"
           },
           "$other": {
             ".validate": false
           }
-        }
+        },
+        ".indexOn": [
+          "t"
+        ]
       },
       "maps": {
         "$map": {
-          ".write": "auth != null",
-          ".validate": "newData.hasChildren(['t']) && newData.child('t').val() === now && $map.length <= 60 && $map.matches(/^m[0-9]+_[0-9]+(_[a-z0-9_]+)?$/)",
+          ".write": "auth != null && newData.exists()",
+          ".validate": "newData.hasChildren(['t']) && newData.child('t').val() === now && $map.length <= 60 && $map.matches(/^m[0-9]+_[0-9]+(_[a-z0-9_]+)?$/) && newData.parent().parent().parent().child('throttle').child(auth.uid).child('maps').val() === now",
           "t": {
             ".validate": "newData.isNumber()"
           },
@@ -118,6 +126,45 @@
           "$other": {
             ".validate": false
           }
+        }
+      },
+      "links": {
+        "$a": {
+          "$b": {
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid",
+              ".validate": "$a.matches(/^m[0-9]{1,5}_[0-9]{1,5}(_[A-Za-z0-9_]{1,40})?$/) && $b.matches(/^m[0-9]{1,5}_[0-9]{1,5}(_[A-Za-z0-9_]{1,40})?$/) && $a !== $b && newData.isString() && newData.val().length <= 100 && newData.val().matches(/^-?[0-9]{1,3}[|]-?[0-9]{1,3}[|]-?[0-9]{1,3}[|]-?[0-9]{1,3}[|][0-9]{1,4}(;-?[0-9]{1,3}[|]-?[0-9]{1,3}[|]-?[0-9]{1,3}[|]-?[0-9]{1,3}[|][0-9]{1,4}){0,3}$/) && newData.parent().parent().parent().parent().parent().child('throttle').child(auth.uid).child('links').val() === now"
+            }
+          }
+        }
+      },
+      "props": {
+        "$map": {
+          ".write": "auth != null && newData.exists()",
+          ".validate": "newData.isString() && newData.val().length <= 30000 && $map.length <= 60 && newData.val().matches(/^[A-Za-z0-9_]+[|]-?[0-9]+[|]-?[0-9]+[|][slu]*(;[A-Za-z0-9_]+[|]-?[0-9]+[|]-?[0-9]+[|][slu]*)*$/) && newData.parent().parent().parent().child('throttle').child(auth.uid).child('props').val() === now"
+        }
+      }
+    },
+    "throttle": {
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid",
+        "name": {
+          ".validate": "newData.val() === now && (!data.exists() || now - data.val() >= 600000)"
+        },
+        "props": {
+          ".validate": "newData.val() === now && (!data.exists() || now - data.val() >= 3000)"
+        },
+        "live": {
+          ".validate": "newData.val() === now && (!data.exists() || now - data.val() >= 600)"
+        },
+        "maps": {
+          ".validate": "newData.val() === now && (!data.exists() || now - data.val() >= 800)"
+        },
+        "links": {
+          ".validate": "newData.val() === now && (!data.exists() || now - data.val() >= 5000)"
+        },
+        "$other": {
+          ".validate": false
         }
       }
     }

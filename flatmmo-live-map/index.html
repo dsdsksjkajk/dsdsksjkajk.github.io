@@ -39,19 +39,34 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
 #count{font:500 12px/1 'JetBrains Mono',monospace;color:var(--good);white-space:nowrap}
 .linkbtn{background:none;border:0;padding:0;cursor:pointer;font:500 12px/1 'JetBrains Mono',monospace;color:var(--muted)}
 .linkbtn:hover{color:var(--accent)}
-#info.collapsed #list,#info.collapsed .lede,#info.collapsed .prompt{display:none}
+#info.collapsed #list,#info.collapsed .lede,#info.collapsed .prompt,#info.collapsed .search{display:none}
+.search{position:relative;margin:0 0 8px}
+.search input{width:100%;padding:8px 30px 8px 11px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:500 13px/1 'JetBrains Mono',ui-monospace,monospace;outline:none}
+.search input::placeholder{color:var(--muted)}
+.search input:focus{border-color:var(--accent)}
+.search input::-webkit-search-cancel-button{display:none}
+.search .clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;color:var(--muted);cursor:pointer;font:600 15px/1 Inter,sans-serif;padding:4px 6px}
+.search .clear:hover{color:var(--accent)}
+.search .hits{position:absolute;right:30px;top:50%;transform:translateY(-50%);font:500 11px/1 'JetBrains Mono',monospace;color:var(--muted);pointer-events:none}
+.search input.has-hits{padding-right:90px}
 
 #list{border-top:1px solid var(--line);max-height:42vh;overflow:auto}
 .row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;
   border-bottom:1px solid var(--line);padding:9px 4px;cursor:pointer;transition:padding-left .15s ease}
 .row:hover{padding-left:8px}
 .row.sel .name{color:var(--accent)}
+.old{display:inline-block;margin-top:3px;font:500 10px/1 'JetBrains Mono',monospace;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 7px}
+.old.bad{margin:0 0 0 7px;color:var(--bad);border-color:rgba(255,123,123,.4);vertical-align:2px}
+.row.blocked{cursor:default;opacity:.75}
+.row.blocked:hover{padding-left:4px}
 .dot{width:8px;height:8px;border-radius:50%;flex:none}
 .who{min-width:0}
 .name{font-weight:600;font-size:14px}
 .act{margin-left:7px;font:500 11px/1 'JetBrains Mono',monospace;color:var(--accent);border:1px solid rgba(232,163,61,.35);border-radius:999px;padding:2px 7px;vertical-align:2px}
 .meta{display:block;color:var(--muted);font-size:12px;font-family:'JetBrains Mono',ui-monospace,monospace}
 .empty{color:var(--muted);font-size:13px;padding:10px 4px;border-bottom:1px solid var(--line)}
+.section{font:600 10px/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:12px 4px 6px;border-bottom:1px solid var(--line)}
+.pin{width:8px;height:8px;border-radius:2px;flex:none;background:var(--accent);transform:rotate(45deg)}
 
 .foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--muted)}
 .foot a{color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:5px 10px;font:500 12px/1 'JetBrains Mono',monospace;white-space:nowrap}
@@ -73,6 +88,44 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   padding:6px 8px;cursor:pointer;font:600 13px/1.3 Inter,sans-serif;color:var(--text);text-align:left}
 #crowd button:hover:not(:disabled){background:rgba(232,163,61,.12);color:var(--accent)}
 #crowd button:disabled{cursor:default;color:#C9CDD6;font-weight:500}
+#tip{position:fixed;z-index:6;pointer-events:none;min-width:170px;max-width:260px;padding:9px 11px;background:rgba(23,26,31,.97);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.4);font-size:13px}
+#tip .tip-h{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:3px}
+#tip .tip-h b{font-weight:600}
+#tip .act{margin-left:0}
+#tip .tip-m{color:var(--muted);font:500 11.5px/1.5 'JetBrains Mono',monospace}
+#tip .tip-k{color:var(--muted);font-size:11px;margin-top:4px;opacity:.8}
+#tip .tip-c{font:500 10px/1 'JetBrains Mono',monospace;border:1px solid var(--line);border-radius:999px;padding:2px 6px;color:var(--muted)}
+#tip .tip-c.bad{color:var(--bad);border-color:rgba(255,123,123,.4)}
+#tip .tip-c.gold{color:var(--accent);border-color:rgba(232,163,61,.4)}
+#tip .tip-hp{display:flex;align-items:center;gap:8px;font:500 11px/1 'JetBrains Mono',monospace;color:var(--muted);margin:4px 0}
+#tip .tip-bar{flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}
+#tip .tip-bar i{display:block;height:100%;border-radius:3px}
+#toasts{position:fixed;z-index:7;right:14px;top:calc(52px + env(safe-area-inset-top,0px));display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none}
+.toast{pointer-events:auto;cursor:pointer;max-width:300px;padding:9px 12px;border-radius:10px;background:rgba(23,26,31,.97);border:1px solid var(--line);border-left:3px solid var(--accent);box-shadow:0 8px 30px rgba(0,0,0,.4);font-size:13px;animation:tin .25s ease}
+.toast.quiet{border-left-color:var(--muted)}
+.toast small{display:block;color:var(--muted);font:500 11px/1.4 'JetBrains Mono',monospace}
+@keyframes tin{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+#alerts{right:14px;bottom:calc(66px + env(safe-area-inset-bottom,0px));width:300px;max-height:70vh;overflow:auto;padding:12px 14px;z-index:6}
+#alerts .al-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+#alerts .al-h button{background:none;border:0;color:var(--muted);font:600 17px/1 Inter,sans-serif;cursor:pointer}
+#alerts .al-s{font:600 10px/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:12px 0 6px}
+#alerts .al-s span{text-transform:none;letter-spacing:0;font-weight:500}
+#alerts .al-list{display:flex;flex-wrap:wrap;gap:6px}
+#alerts .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:3px 4px 3px 10px;font-size:12px}
+#alerts .chip.on{border-color:rgba(127,214,140,.5)}
+#alerts .chip button{background:none;border:0;color:var(--muted);cursor:pointer;font:600 13px/1 Inter,sans-serif;padding:0 4px}
+#alerts .chip button:hover{color:var(--bad)}
+#alerts .none{color:var(--muted);font-size:12px}
+#alerts .al-add{display:flex;gap:6px;margin-top:8px}
+#alerts .al-add input{flex:1;min-width:0;padding:6px 10px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:500 12px/1 'JetBrains Mono',monospace;outline:none}
+#alerts .al-add input:focus{border-color:var(--accent)}
+#alerts .al-add button{background:none;border:1px solid var(--line);border-radius:999px;color:var(--text);padding:5px 11px;cursor:pointer;font:500 12px/1 'JetBrains Mono',monospace}
+#alerts .al-add button:hover{border-color:var(--accent);color:var(--accent)}
+#alerts .al-o{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;margin-top:9px;cursor:pointer}
+#alerts .al-o input{accent-color:var(--accent);margin-top:2px}
+#alerts .al-k{color:var(--muted);font-size:11px;margin-top:12px}
+.star{margin-left:auto;flex:none;color:var(--muted);font-size:16px;line-height:1;padding:2px 4px;cursor:pointer}
+.star:hover,.star.on{color:var(--accent)}
 #crowd .crowd-s{color:var(--muted);font:500 11px/1.3 'JetBrains Mono',monospace;white-space:nowrap}
 #banner{top:calc(14px + env(safe-area-inset-top,0px));right:14px;padding:8px 12px;font-size:12px;color:var(--muted);max-width:calc(100vw - 340px)}
 
@@ -80,6 +133,8 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   #controls{left:14px;right:14px;justify-content:center;flex-wrap:wrap}
   #controls select{order:-1;flex-basis:100%;max-width:none}
   #controls button{padding:8px 12px}
+  #alerts{left:14px;right:14px;width:auto;bottom:calc(130px + env(safe-area-inset-bottom,0px))}
+  #toasts{left:14px;right:14px;align-items:stretch}
   #info{width:auto;right:14px}
   #list{max-height:26vh}
   #banner{top:auto;bottom:calc(70px + env(safe-area-inset-bottom,0px));left:14px;right:14px;max-width:none}
@@ -96,6 +151,7 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <h1>FlatMMO live map</h1>
   <p class="lede">Where players are right now, moving live.</p>
   <div class="head"><span id="count"></span><span><button class="linkbtn" id="copyLink" type="button">copy link</button> · <button class="linkbtn" id="collapse" type="button">hide list</button></span></div>
+  <div class="search"><input id="search" type="search" placeholder="search players, banks, rocks…   /" autocomplete="off" spellcheck="false" aria-label="Search players and places"><span class="hits" id="hits"></span><button class="clear" id="searchClear" type="button" aria-label="Clear search" hidden>×</button></div>
   <div id="list"><div class="empty">Connecting…</div></div>
   <div class="foot">
     <span>Share yours too:</span>
@@ -105,6 +161,22 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
 
 <div id="banner" class="panel" hidden></div>
 <div id="crowd" hidden></div>
+<div id="tip" hidden></div>
+<div id="toasts" aria-live="polite"></div>
+<div id="alerts" class="panel" hidden>
+  <div class="al-h"><b>Alerts</b><button type="button" id="alertsClose" aria-label="Close">×</button></div>
+  <div class="al-s">Friends <span>(☆ a player in the list)</span></div>
+  <div id="alFriends" class="al-list"></div>
+  <form id="alFriendForm" class="al-add"><input id="alFriendIn" list="alNames" placeholder="add a friend by name" autocomplete="off" spellcheck="false"><button type="submit">add</button></form>
+  <div class="al-s">Places <span>(anyone arriving)</span></div>
+  <div id="alPlaces" class="al-list"></div>
+  <form id="alPlaceForm" class="al-add"><input id="alPlaceIn" list="alPlaceNames" placeholder="e.g. Everbrook, Hell 2" autocomplete="off" spellcheck="false"><button type="submit">watch</button></form>
+  <label class="al-o"><input type="checkbox" id="alOffline"> also when friends go offline</label>
+  <label class="al-o"><input type="checkbox" id="alSound"> sound</label>
+  <label class="al-o"><input type="checkbox" id="alDesktop"> desktop notifications (when this tab is in the background)</label>
+  <div class="al-k">Alerts work while this page is open. Your list is saved in this browser.</div>
+  <datalist id="alNames"></datalist><datalist id="alPlaceNames"></datalist>
+</div>
 
 <div id="controls" class="panel">
   <button id="zoomOut" type="button" aria-label="Zoom out">−</button>
@@ -112,11 +184,13 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <select id="region" title="Jump to another part of the world"></select>
   <button id="fitMap" type="button" title="Zoom to the selected player's map">map</button>
   <button id="fitWorld" type="button" title="Show the whole overworld">world</button>
+  <button id="trails" type="button" title="Trails: everyone (followed player highlighted), only the followed player, or none">trails · all</button>
   <button id="heat" type="button" title="Where people have been today">heat</button>
   <button id="follow" type="button" class="on" title="Keep the camera on the selected player">follow</button>
+  <button id="alertsBtn" type="button" title="Alerts: friends coming online, players arriving at places">alerts</button>
 </div>
 
-<script src="config.js?v=15"></script>
-<script type="module" src="app.js?v=15"></script>
+<script src="config.js?v=28"></script>
+<script type="module" src="app.js?v=28"></script>
 </body>
 </html>

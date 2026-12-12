@@ -21,16 +21,47 @@ const GRID_RE = /^m(\d+)_(\d+)$/;          // the game drops leading zeros, e.g.
 const PARENT_RE = /^(m\d+_\d+)_(.+)$/;     // indoor / layered maps: m1000_1000_hell2, m1008_1003_thieves_hideout
 const SHIFTS = C.shifts || [];
 // grid position of a map, after moving blocks that are numbered far away but really join on (config "shifts")
-function gridXY(map) {
-    const m = GRID_RE.exec(map || '');
+// works for plain maps (m1000_1100) and named ones (m1004_1009_phantos); a rule with "suffix" only moves maps with that name
+function gridXY(map, base) {
+    const m = /^m(\d+)_(\d+)(?:_(.+))?$/.exec(map || '');
     if (!m) return null;
     let gx = +m[1], gy = +m[2];
+    const suffix = m[3] || '';
     for (const s of SHIFTS) {
+        if (s.suffix ? s.suffix !== suffix : false) continue;
         if (gx >= s.x[0] && gx <= s.x[1] && gy >= s.y[0] && gy <= s.y[1]) { gx += s.dx || 0; gy += s.dy || 0; break; }
     }
+    if (!base) { const L = learnedShift(gx, gy); if (L) { gx += L[0]; gy += L[1]; } }
     return [gx, gy];
 }
-function gridOffset(map) {
+// ---------- Joins learned from players walking off one map edge onto another (see "Doors" below) ----------
+// Blocks of maps that nobody put in config "shifts" get moved next to the block they were walked to from.
+let doorLinks = [];          // doors players walked through: [{ a, b, fx, fy, tx, ty, voters, n, edge }]
+let learnedSig = '';
+let learnedBase = new Map();    // "gx,gy" of every surface map (after config shifts) -> [dx, dy] or null
+const learnedCache = new Map();
+function learnedShift(gx, gy) {
+    if (!learnedBase.size) return null;
+    const k = gx + ',' + gy;
+    if (learnedCache.has(k)) return learnedCache.get(k);
+    let v = learnedBase.get(k);
+    if (v === undefined) {   // a named map (zone / underground / room): follow the nearest surface map
+        let bd = Infinity; v = null;
+        for (const [kk, sh] of learnedBase) { const [x, y] = kk.split(',').map(Number), d = Math.max(Math.abs(x - gx), Math.abs(y - gy)); if (d < bd) { bd = d; v = sh; } }
+        if (bd > (WORLD.joinWithin || 12)) v = null;
+    }
+    learnedCache.set(k, v);
+    return v;
+}
+// where a named map (zone / underground) goes, in the same coordinates as the surface
+function placeOffset(map) {
+    const p = gridXY(map);
+    if (!p) return null;
+    const row = WORLD.yUp ? WORLD.origin[1] - p[1] : p[1] - WORLD.origin[1];
+    return { x: (p[0] - WORLD.origin[0]) * WORLD.mapW, y: row * WORLD.mapH };
+}
+function gridOffset(map) {   // plain surface maps only (mXXXX_YYYY); named maps use placeOffset
+    if (!GRID_RE.test(map || '')) return null;
     const p = gridXY(map);
     if (!p) return null;
     const row = WORLD.yUp ? WORLD.origin[1] - p[1] : p[1] - WORLD.origin[1];   // higher y number = further north
@@ -41,7 +72,8 @@ function gridOffset(map) {
 const REGION_NAMES = C.regionNames || {};
 const JOIN = WORLD.joinWithin || 12;   // maps this close (in grid steps) share a view, sea gaps included
 const PLACES = C.places || [];
-const PLACE_NAMES = C.placeNames || {};   // labels for underground maps        // single maps listed in the dropdown: hell levels, hideouts…
+const PLACE_NAMES = C.placeNames || {};   // labels for underground maps
+const ZONE_ALIAS = C.zoneJoin || {};       // e.g. { phantos: 'ghost_mansion' }: show two named areas as one        // single maps listed in the dropdown: hell levels, hideouts…
 const gridMaps = new Set();
 const regionOf = new Map();   // map -> region id ("R:…")
 let regions = [];             // [{ id, maps, x0, y0, x1, y1, fixedName }]
@@ -50,24 +82,73 @@ const isRegion = s => typeof s === 'string' && s.startsWith('R:');
 const UNDER = C.underground || {};
 const knownUnder = new Set(Object.keys(UNDER));
 // A layer is "1", "2", … or "1 sewers" for a second set of places at the same depth that would otherwise overlap.
+// Maps with a word after the grid numbers are one of three things:
+//   underground (layers):  hell, sewers, caves, mines, hideouts, "under…"   -> drawn under the map above them
+//   single rooms:          houses (_insideN), banks, shops, the mayor…       -> their own little view
+//   named areas (zones):   ghost_mansion, phantos, mount_frostvale…          -> their own multi-map view, laid out by their numbers
+const UNDER_RE = new RegExp(C.undergroundWords || 'sewer|under|cave|hideout|charcoal|prospect|mine|dungeon|crypt|basement|cellar|tunnel|hell');
+const ROOM_RE = new RegExp(C.roomWords || '^(inside\\d*|bank|mayor|shop|store|house\\d*|bundle_reward|.*_inside\\d*)$');
 function layerOf(map) {
     if (UNDER[map] != null) return String(UNDER[map]);
     const m = PARENT_RE.exec(map || ''); if (!m) return null;
     const h = /^hell(\d*)$/.exec(m[2]); if (h) return String(h[1] || 1);
-    if (/^inside\d*$/.test(m[2])) return null;   // house interiors get their own little view
+    if (ROOM_RE.test(m[2]) || !UNDER_RE.test(m[2])) return null;
     if (/sewer/.test(m[2])) return '1 sewers';
-    return '1';                                  // anything else under a map (mines, caves…) starts on layer 1
+    return '1';
 }
+const suffixOf = map => (PARENT_RE.exec(map || '') || [])[2] || '';
+const isZoneMap = map => !!parentMap(map) && !layerOf(map) && !ROOM_RE.test(suffixOf(map));
 function layerLabel(L) {
     const m = /^(\d+)\s*(.*)$/.exec(String(L));
     return m ? 'Layer ' + m[1] + (m[2] ? ' · ' + m[2][0].toUpperCase() + m[2].slice(1) : '') : 'Layer ' + L;
 }
 const isLayer = s => typeof s === 'string' && s.startsWith('U:');
-const isArea = s => isRegion(s) || isLayer(s);   // a view made of several maps
+const isZone = s => typeof s === 'string' && s.startsWith('Z:');
+const isArea = s => isRegion(s) || isLayer(s) || isZone(s);   // a view made of several maps
+// zones: maps sharing a name (e.g. "ghost_mansion") and close to each other form one area
+const zoneMapsAll = new Set();
+const zoneOf = new Map();     // map -> zone id
+let zones = [];               // [{ id, maps }]
+function addZoneMap(map) {
+    if (zoneMapsAll.has(map)) return;
+    zoneMapsAll.add(map); getMapImage(map);
+    const bySuffix = new Map();
+    for (const m of zoneMapsAll) { const k = ZONE_ALIAS[suffixOf(m)] || suffixOf(m); if (!bySuffix.has(k)) bySuffix.set(k, []); bySuffix.get(k).push(m); }
+    zones = []; zoneOf.clear();
+    for (const [suffix, list] of bySuffix) {
+        list.sort();
+        const parent = new Map(list.map(m => [m, m]));
+        const find = m => { while (parent.get(m) !== m) m = parent.get(m); return m; };
+        for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+            const a = gridXY(list[i]), b = gridXY(list[j]);
+            if (Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) <= JOIN) parent.set(find(list[j]), find(list[i]));
+        }
+        const groups = new Map();
+        for (const m of list) { const r = find(m); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(m); }
+        for (const maps of groups.values()) zones.push({ id: 'Z:' + maps[0], suffix, maps });
+    }
+    // "mount_frostvale_agility" joins "mount_frostvale" if it's next to it and doesn't sit on top of it
+    const spot = m => gridXY(m).join(',');
+    for (const z of [...zones].sort((a, b) => b.suffix.length - a.suffix.length)) {
+        const host = zones.find(h => h !== z && z.suffix.startsWith(h.suffix + '_')
+            && !z.maps.some(m => h.maps.some(n => spot(n) === spot(m)))
+            && z.maps.some(m => h.maps.some(n => { const a = gridXY(m), b = gridXY(n); return Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) <= JOIN; })));
+        if (host) { host.maps.push(...z.maps); zones = zones.filter(q => q !== z); }
+    }
+    for (const z of zones) for (const m of z.maps) zoneOf.set(m, z.id);
+    for (const p of players.values()) if (isZoneMap(p.data.map)) p.space = zoneOf.get(p.data.map);
+}
+function zoneName(z) {
+    const counts = new Map();
+    for (const m of z.maps) { const a = areaByMap.get(m); if (a) counts.set(a, (counts.get(a) || 0) + 1); }
+    const best = [...counts].sort((a, b) => b[1] - a[1])[0];
+    if (best) return best[0].replace(/\s*\(.*\)$/, '');
+    return z.suffix.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
 function addGridMaps(list) {
     let added = false;
     for (const m of list) if (GRID_RE.test(m) && !gridMaps.has(m)) { gridMaps.add(m); getMapImage(m); added = true; }
-    if (added) rebuildRegions();
+    if (added) { computeLearned(); rebuildRegions(); }
 }
 function rebuildRegions() {
     const list = [...gridMaps].sort();
@@ -112,11 +193,12 @@ const mainRegion = () => regionOf.get('m1000_1000') || (regions[0] && regions[0]
 function spaceOf(map) {
     const L = layerOf(map);
     if (L) { knownUnder.add(map); getMapImage(map); return 'U:' + L; }
+    if (isZoneMap(map)) { addZoneMap(map); return zoneOf.get(map); }
     if (!gridOffset(map)) return map || '?';
     addGridMaps([map]);   // a map nobody has seen before: it appears on the map automatically
     return regionOf.get(map);
 }
-function toSpace(map, x, y) { const o = gridOffset(map) || (layerOf(map) && gridOffset(parentMap(map))); return o ? { x: o.x + x, y: o.y + y } : { x, y }; }
+function toSpace(map, x, y) { const o = gridOffset(map) || ((layerOf(map) || isZoneMap(map)) && placeOffset(map)); return o ? { x: o.x + x, y: o.y + y } : { x, y }; }
 function parentMap(map) { const m = PARENT_RE.exec(map || ''); return m && gridOffset(m[1]) ? m[1] : null; }
 
 // ---------- State ----------
@@ -139,9 +221,11 @@ function parseObjects(str) {
     return String(str || '').split(';').filter(Boolean).map(r => { const [f, x, y, layers] = r.split('|'); return { f, x: +x, y: +y, layers: layers || 'l' }; });
 }
 function parseLive(map, v) {
+    if (minCode && v.v && v.v < minCode) return;   // from a script too old to trust
     const now = performance.now();
-    const npcList = String(v.npcs || '').split(';').filter(Boolean).map(r => { const [id, name, x, y, w, h, left] = r.split('|'); return { id: 'n' + id, name, x: +x, y: +y, w: +w || 1, h: +h || 1, left: left === '1' }; });
-    const others = String(v.others || '').split(';').filter(Boolean).map(r => { const [name, x, y, left, ...rest] = r.split('|'); return { id: 'p' + name, name, x: +x, y: +y, left: left === '1', look: rest.join('|') }; });
+    // caps, so a junk scene can't swamp the page
+    const npcList = String(v.npcs || '').split(';').filter(Boolean).slice(0, 120).map(r => { const [id, name, x, y, w, h, left, anim, frames, speed, label, hp, mhp, flags] = r.split('|'); return { id: 'n' + id, name, label: label || '', hp: +hp || 0, mhp: +mhp || 0, flags: flags || '', x: +x, y: +y, w: +w || 1, h: +h || 1, left: left === '1', anim: /^[A-Za-z0-9_]{1,30}$/.test(anim || '') ? anim : 'stand', frames: Math.min(+frames || 2, 99), speed: Number.isFinite(+speed) && speed !== undefined ? +speed : 50 }; });
+    const others = String(v.others || '').split(';').filter(Boolean).slice(0, 80).map(r => { const [name, x, y, left, ...rest] = r.split('|'); return { id: 'p' + name, name, x: +x, y: +y, left: left === '1', look: rest.join('|') }; });
     for (const e of [...npcList, ...others]) {
         const k = map + '|' + e.id, pos = toSpace(map, e.x, e.y);
         let st = ents.get(k);
@@ -150,6 +234,7 @@ function parseLive(map, v) {
         st.seen = now; ents.set(k, st); e.k = k;
     }
     liveByMap.set(map, { t: (v.t || 0) - serverOffset, npcs: npcList, others });
+    for (const n of npcList) if (n.name) { if (!npcSeen.has(map)) npcSeen.set(map, new Map()); npcSeen.get(map).set(n.name, { x: n.x, y: n.y }); }
 }
 let heatData = null;         // { mapKey: { name: "x,y x,y" } } for today
 let showHeat = false;
@@ -163,6 +248,18 @@ let W = 0, H = 0, DPR = 1;
 const params = new URLSearchParams(location.search);
 const DEMO = params.has('demo') || !FB.apiKey || FB.apiKey.startsWith('PASTE');
 let wantFollow = (params.get('follow') || '').toLowerCase() || null;
+
+// ---------- Script versions ----------
+// The hosted userscript is the single source of truth: its @version is the latest, its MIN_VERSION the oldest allowed.
+const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);
+let latestCode = 0, minCode = 0;
+const blocked = new Map();   // players whose script is older than MIN_VERSION: listed, but kept off the map
+fetch('flatmmo-live-map.user.js?t=' + Date.now(), { cache: 'no-store' }).then(r => r.text()).then(txt => {
+    latestCode = vcode((/@version\s+([\d.]+)/.exec(txt) || [])[1] || 0);
+    minCode = vcode((/MIN_VERSION\s*=\s*'([\d.]+)'/.exec(txt) || [])[1] || 0);
+}).catch(() => {});
+const tooOld = d => !!(minCode && d.v && d.v < minCode);
+const outdated = d => !!(latestCode && (!d.v || d.v < latestCode));
 
 // ---------- Data in ----------
 function parsePath(map, s) {
@@ -178,6 +275,8 @@ function parsePath(map, s) {
 // d = { name, map, x, y, tx, ty, online, t (our clock), area, act, hp, mhp, lvl, path }
 function upsert(key, d) {
     if (typeof d.x !== 'number' || typeof d.y !== 'number') return;
+    if (tooOld(d)) { players.delete(key); blocked.set(key, d); if (selected === key) selected = null; return; }
+    blocked.delete(key);
     const now = performance.now();
     const space = spaceOf(d.map);
     const pos = toSpace(d.map, d.x, d.y);
@@ -219,7 +318,7 @@ function fromFb(v) {
     return {
         name: v.name || 'player', map: v.map, x: Number(v.x), y: Number(v.y), tx: v.tx, ty: v.ty,
         online: v.online, t: (v.t || 0) - serverOffset, area: v.area || '', act: v.act || '',
-        hp: v.hp, mhp: v.mhp, lvl: v.lvl, path: v.path || '', fl: !!v.fl,
+        hp: v.hp, mhp: v.mhp, lvl: v.lvl, path: v.path || '', fl: !!v.fl, v: v.v || 0,
     };
 }
 
@@ -265,13 +364,40 @@ function renderList() {
     if (selected && !players.has(selected)) selected = players.keys().next().value || null;
 
     const online = [...players.values()].filter(p => isOnline(p.data)).length;
-    countEl.textContent = online ? `${online} online` : '';
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const places = words.length ? findPlaces(words) : [];
+    placeMatches = places;
 
     if (!players.size) {
-        listEl.innerHTML = `<div class="empty">${errorText ? esc(errorText) : 'No one is sharing right now.'}</div>`;
+        listEl.innerHTML = words.length ? '' : `<div class="empty">${errorText ? esc(errorText) : 'No one is sharing right now.'}</div>`;
+        $('hits').textContent = words.length ? `${places.length} found` : '';
+        $('search').classList.toggle('has-hits', !!words.length);
+        matches = [];
+        renderPlaces(places, words);
         return;
     }
-    const rows = [...players.entries()].sort((a, b) => (isOnline(b[1].data) - isOnline(a[1].data)) || (b[1].data.t - a[1].data.t));
+    let rows = [...players.entries()].sort((a, b) => (isOnline(b[1].data) - isOnline(a[1].data)) || (b[1].data.t - a[1].data.t));
+    // search: every word has to match the name, place, map or what they're doing
+    if (words.length) {
+        const hay = d => [d.name, placeName(d), d.map, activity(d.act), d.area].join(' ').toLowerCase();
+        rows = rows.filter(([, p]) => words.every(w => hay(p.data).includes(w)));
+        // exact or starts-with name matches first
+        const q = words.join(' ');
+        const rank = d => { const n = String(d.name).toLowerCase(); return n === q ? 0 : n.startsWith(q) ? 1 : 2; };
+        rows.sort((a, b) => rank(a[1].data) - rank(b[1].data));
+    }
+    matches = rows.map(([k]) => k);
+    const LIST_MAX = 300;   // a flood of fake names can't make the list endless; search still finds anyone
+    const extra = rows.length - LIST_MAX;
+    if (extra > 0) rows = rows.slice(0, LIST_MAX);
+    countEl.textContent = online ? `${online} online` : '';
+    $('hits').textContent = words.length ? `${rows.length + places.length} found` : '';
+    $('search').classList.toggle('has-hits', !!words.length);
+    if (words.length && !rows.length) {
+        listEl.innerHTML = places.length ? '' : `<div class="empty">Nothing matches “${esc(query)}”.</div>`;
+        renderPlaces(places, words);
+        return;
+    }
     listEl.innerHTML = '';
     for (const [key, p] of rows) {
         const d = p.data, on = isOnline(d);
@@ -280,15 +406,175 @@ function renderList() {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'row' + (key === selected ? ' sel' : '');
+        if (outdated(d)) b.title = 'This player is on an old version of the userscript';
         b.innerHTML = `<span class="dot" style="background:${on ? 'var(--good)' : 'var(--bad)'}"></span>
             <span class="who"><span class="name">${esc(d.name)}</span>${act ? `<span class="act">${esc(act)}</span>` : ''}
             <span class="meta">${esc(placeName(d))} (${d.tx ?? Math.floor(d.x)}, ${d.ty ?? Math.floor(d.y)}) · ${on ? '' : 'offline · '}${ago(Date.now() - d.t)}</span>
-            ${stats ? `<span class="meta">${esc(stats)}</span>` : ''}</span>`;
-        b.onclick = () => select(key);
+            ${stats ? `<span class="meta">${esc(stats)}</span>` : ''}${outdated(d) ? '<span class="old">old script</span>' : ''}</span>
+            <span class="star${isFriend(d.name) ? ' on' : ''}" role="button" title="${isFriend(d.name) ? 'Friend: you get an alert when they come online. Click to remove.' : 'Add as friend: get an alert when they come online'}">${isFriend(d.name) ? '★' : '☆'}</span>`;
+        b.onclick = ev => { if (ev.target.classList.contains('star')) { ev.stopPropagation(); toggleFriend(d.name); return; } select(key); };
         listEl.appendChild(b);
+    }
+    if (extra > 0) { const m = document.createElement('div'); m.className = 'empty'; m.textContent = `…and ${extra} more. Search to find them.`; listEl.appendChild(m); }
+    renderPlaces(places, words);
+    // players on a script older than MIN_VERSION: not on the map until they update
+    for (const [key, d] of blocked) {
+        if (Date.now() - d.t > HIDE_MIN * 60000) { blocked.delete(key); continue; }
+        if (words.length && !words.every(w => [d.name, d.map, d.area].join(' ').toLowerCase().includes(w))) continue;
+        const r = document.createElement('div');
+        r.className = 'row blocked';
+        r.title = 'Their userscript is too old, so they are not shown on the map until they update';
+        r.innerHTML = `<span class="dot" style="background:var(--muted)"></span><span class="who"><span class="name">${esc(d.name)}</span><span class="old bad">update script</span>
+            <span class="meta">hidden until they update the userscript</span></span>`;
+        listEl.appendChild(r);
     }
 }
 setInterval(renderList, 250);
+
+// ---------- Search ----------
+const searchEl = $('search'), searchClear = $('searchClear');
+let query = '', matches = [];
+let placeMatches = [];
+function setQuery(v) { query = v; searchEl.value = v; searchClear.hidden = !v; if (v) loadAllProps(); renderList(); }
+searchEl.addEventListener('input', () => setQuery(searchEl.value));
+searchClear.onclick = () => { setQuery(''); searchEl.focus(); };
+searchEl.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && matches.length) { select(matches[0]); searchEl.blur(); }   // follow the best match
+    else if (e.key === 'Enter' && placeMatches.length) { goToPlace(placeMatches[0]); searchEl.blur(); }   // or go to the best place
+    if (e.key === 'Escape') { setQuery(''); searchEl.blur(); }
+});
+document.addEventListener('keydown', e => {   // "/" jumps to the search box (unless you're typing somewhere)
+    if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
+        e.preventDefault();
+        if ($('info').classList.contains('collapsed')) $('collapse').click();
+        searchEl.focus(); searchEl.select();
+    }
+});
+
+
+// ---------- Place search ----------
+// Banks, rocks, trees, fishing spots, anvils, doors… come from the objects players' scripts saved (world/props), NPCs from
+// live scenes seen while this page is open, and areas from map names (towns, hell levels, zones). All objects are
+// downloaded once, the first time someone types in the search box (they're small), and again every 5 minutes.
+const npcSeen = new Map();   // map -> Map(npc name -> { x, y })
+let propsLoadedAt = 0, propsLoading = false;
+async function loadAllProps() {
+    if (!fb || propsLoading || Date.now() - propsLoadedAt < 5 * 60000) return;
+    propsLoading = true;
+    try {
+        const snap = await fb.get(fb.ref(fb.db, 'world/props'));
+        for (const [k, v] of Object.entries(snap.val() || {})) if (v) objectsByMap.set(k, parseObjects(v));
+        propsLoadedAt = Date.now(); placeIndexAt = 0;
+    } catch (e) { /* try again next time */ } finally { propsLoading = false; }
+}
+const STATE_RE = /_(depleted|opened|closed|unlit|lit|empty|locked|full|stage_[a-z]+|left|right|\d+)$/;
+const SKIP_OBJ = /^(none|farming_none|window_ceiling|colored_window|plants)$/;
+const CATEGORIES = [   // extra words each kind of object can be found by
+    [/bank/, 'bank banker'], [/_rock$|^rock$/, 'mining ore rock'], [/fish_spot|fishing_cage/, 'fishing fish'],
+    [/(^|_)tree($|_)|pine|willow|oak/, 'woodcutting tree wood'], [/dig_spot|pile_of_sand/, 'digging dig'],
+    [/anvil/, 'smithing anvil'], [/furnace|kiln/, 'smelting smithing furnace'], [/door|ladder|entrance|hole|stairs|sewers|gate/, 'entrance door way in'],
+    [/sign$/, 'sign'], [/stall|shop|store|market/, 'shop store trade'], [/thieving|chest/, 'thieving chest'],
+    [/farming|seeds/, 'farming farm'], [/agility/, 'agility'], [/altar|shrine|orb/, 'worship magic'],
+    [/(^|_)fire$|torch/, 'fire'], [/boss_flag/, 'boss'], [/bed$/, 'bed'], [/well$/, 'water well'],
+];
+function prettyObj(f) {
+    let b = String(f);
+    for (let i = 0; i < 3; i++) b = b.replace(STATE_RE, '');
+    if (/banker$|^portable_bank$|^bank_/.test(b)) b = 'bank';   // all the banker NPC-objects and bank chests are "a bank"
+    return b.replace(/enterance/g, 'entrance').replace(/_/g, ' ');
+}
+const tagsFor = f => CATEGORIES.filter(([re]) => re.test(f)).map(([, t]) => t).join(' ');
+function placeLabel(map) {
+    if (areaByMap.get(map)) return areaByMap.get(map);
+    const own = destName(map);
+    if (own !== map) return own;
+    const p = gridXY(map); if (!p) return map;   // no name of its own: "near" the closest named map next to it
+    let best = null, bd = 2;
+    for (const [m, a] of areaByMap) { const q = gridXY(m); if (!q || m.length !== map.length && !GRID_RE.test(m)) continue; const d = Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1])); if (d < bd) { bd = d; best = a; } }
+    return best ? 'near ' + best.replace(/^Town:\s*/i, '') : map;
+}
+let placeIndex = [], placeIndexAt = 0;
+function buildPlaceIndex() {
+    const out = [], group = new Map();
+    for (const [map, objs] of objectsByMap) for (const ob of objs) {
+        if (SKIP_OBJ.test(ob.f)) continue;
+        const name = prettyObj(ob.f), k = 'o|' + name + '|' + map;
+        let e = group.get(k);
+        if (!e) { group.set(k, e = { kind: 'obj', name, tags: tagsFor(ob.f), map, pts: [] }); out.push(e); }
+        e.pts.push({ x: ob.x, y: ob.y, f: ob.f });
+    }
+    for (const [map, list] of npcSeen) for (const [name, p] of list)
+        out.push({ kind: 'npc', name: name.replace(/_/g, ' '), tags: 'npc monster', map, pts: [{ x: p.x, y: p.y, npc: true }] });
+    // areas: town / area names from the game, grouped; plus layers and named zones from the dropdown
+    const areas = new Map();
+    for (const [map, a] of areaByMap) { const n = a.replace(/^Town:\s*/i, ''); if (!areas.has(n)) areas.set(n, []); areas.get(n).push(map); }
+    for (const [name, maps] of areas) out.push({ kind: 'area', name, tags: 'area place town', maps, map: maps[0] });
+    for (const L of layersKnown()) out.push({ kind: 'space', name: layerLabel(L), tags: 'layer underground', space: 'U:' + L });
+    for (const z of zones) out.push({ kind: 'space', name: zoneName(z), tags: 'area zone', space: z.id });
+    for (const [map, name] of Object.entries(PLACE_NAMES)) out.push({ kind: 'area', name, tags: 'underground area', maps: [map], map });
+    return out;
+}
+function findPlaces(words) {
+    if (Date.now() - placeIndexAt > 2000) { placeIndex = buildPlaceIndex(); placeIndexAt = Date.now(); }
+    const q = words.join(' ');
+    const hits = placeIndex.filter(e => { const hay = (e.name + ' ' + e.tags + ' ' + (e.map ? placeLabel(e.map) : '')).toLowerCase(); return words.every(w => hay.includes(w)); });
+    const rank = e => { const n = e.name.toLowerCase(); return n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : 3; };
+    const order = { space: 0, area: 1, obj: 2, npc: 3 };
+    hits.sort((a, b) => rank(a) - rank(b) || order[a.kind] - order[b.kind] || (b.pts ? b.pts.length : 0) - (a.pts ? a.pts.length : 0) || a.name.localeCompare(b.name));
+    return hits.slice(0, 40);
+}
+function renderPlaces(places, words) {
+    if (!words.length) return;
+    if (!places.length) {
+        if (!propsLoadedAt && fb) { const m = document.createElement('div'); m.className = 'empty'; m.textContent = 'Loading places…'; listEl.appendChild(m); }
+        return;
+    }
+    const h = document.createElement('div'); h.className = 'section'; h.textContent = 'Places'; listEl.appendChild(h);
+    for (const e of places) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'row place';
+        const kind = e.kind === 'npc' ? 'npc' : e.kind === 'obj' ? (e.pts.length > 1 ? '×' + e.pts.length : '') : 'area';
+        const where = e.kind === 'space' ? 'whole area' : e.kind === 'area' ? `${e.maps.length} map${e.maps.length > 1 ? 's' : ''}` : placeLabel(e.map);
+        b.innerHTML = `<span class="pin"></span><span class="who"><span class="name">${esc(e.name)}</span>${kind ? `<span class="act">${esc(kind)}</span>` : ''}
+            <span class="meta">${esc(where)}</span></span>`;
+        b.onclick = () => goToPlace(e);
+        listEl.appendChild(b);
+    }
+}
+let highlight = null;   // { map, pts, until }: objects to make pulse after picking a search result
+function goToPlace(e) {
+    stopFollow(); highlight = null;
+    if (e.kind === 'space') { viewRegion = e.space; fittedFor = null; return; }
+    const map = e.map, sp = spaceOf(map);
+    viewRegion = sp; fittedFor = sp + ':overview';
+    if (e.kind === 'area') {   // fit the maps of that area that are in the same view
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const m of e.maps) { if (spaceOf(m) !== sp) continue; const o = toSpace(m, 0, 0); x0 = Math.min(x0, o.x); y0 = Math.min(y0, o.y); x1 = Math.max(x1, o.x + WORLD.mapW); y1 = Math.max(y1, o.y + WORLD.mapH); }
+        fitRect(x0, y0, x1 - x0, y1 - y0, 0.85, true);
+        return;
+    }
+    const c = e.pts.map(p => toSpace(map, p.x + .5, p.y + .5));
+    cam.x = c.reduce((a, p) => a + p.x, 0) / c.length; cam.y = c.reduce((a, p) => a + p.y, 0) / c.length;
+    const spread = Math.max(1, ...c.map(p => Math.max(Math.abs(p.x - cam.x), Math.abs(p.y - cam.y))));
+    cam.zoom = Math.max(14, Math.min(48, Math.min(W, H) / (spread * 2 + 6)));
+    highlight = { map, pts: e.pts, until: Date.now() + 9000 };
+}
+function drawHighlight() {
+    if (!highlight) return;
+    if (Date.now() > highlight.until) { highlight = null; return; }
+    if (spaceOf(highlight.map) !== viewSpace) return;
+    const k = (Date.now() % 1200) / 1200;
+    for (const p of highlight.pts) {
+        let w = 1, h = 1;
+        const im = !p.npc && img(`${IMG_BASE}objects/${p.f}1_lower.png`);
+        if (im && im.naturalWidth) { w = im.naturalWidth / PX_PER_TILE; h = im.naturalHeight / PX_PER_TILE; }
+        const q = toSpace(highlight.map, p.x + w / 2, p.y + h / 2), [x, y] = toScreen(q.x, q.y);
+        const r = Math.max(8, Math.max(w, h) * cam.zoom * .55);
+        ctx.strokeStyle = ACCENT; ctx.lineWidth = 3;
+        ctx.globalAlpha = 1 - k; ctx.beginPath(); ctx.arc(x, y, r + k * 18, 0, Math.PI * 2); ctx.stroke();
+        ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+    }
+}
 
 // ---------- Map images ----------
 function getMapImage(name) {
@@ -309,7 +595,8 @@ const mapsIn = space => (regionById(space) || { maps: [] }).maps;
 // the maps that make up a multi-map view, with where each one goes
 function placedMaps(space) {
     if (isRegion(space)) return mapsIn(space).map(m => ({ map: m, o: gridOffset(m) }));
-    if (isLayer(space)) return [...knownUnder].filter(m => 'U:' + layerOf(m) === space && parentMap(m)).map(m => ({ map: m, o: gridOffset(parentMap(m)) }));
+    if (isLayer(space)) return [...knownUnder].filter(m => 'U:' + layerOf(m) === space && parentMap(m)).map(m => ({ map: m, o: placeOffset(m) }));
+    if (isZone(space)) { const z = zones.find(q => q.id === space); return z ? z.maps.map(m => ({ map: m, o: placeOffset(m) })) : []; }
     return [];
 }
 function areaBounds(space) {
@@ -414,19 +701,26 @@ function frame() {
     }
 
     const scene = isArea(viewSpace) ? placedMaps(viewSpace) : [{ map: viewSpace, o: { x: 0, y: 0 } }];
+    hovers = [];
     const sprites = cam.zoom >= 6;   // characters, NPCs and objects only when zoomed in enough to see them
     if (sprites) drawObjects(scene, 'shadow'), drawObjects(scene, 'lower');
-    for (const p of players.values()) drawTrail(p);
+    if (trailMode !== 'off') {   // others first (faint), the followed player's trail on top
+        for (const [k, p] of players) if (k !== selected && trailMode === 'all') drawTrail(p, false);
+        if (sel) drawTrail(sel, true);
+    }
     for (const p of players.values()) if (p.space === viewSpace && isOnline(p.data)) drawRoute(p);
     if (isRegion(viewSpace)) for (const p of players.values()) if (!isRegion(p.space) && parentMap(p.data.map) && regionNear(parentMap(p.data.map)) === viewSpace) drawInside(p, now);
     if (sprites) drawLive(scene, now);
-    for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayer(p, false, now, sprites);
-    if (sel && sel.space === viewSpace) drawPlayer(sel, true, now, sprites);
+    for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayer(p, false, now, sprites, key);
+    if (sel && sel.space === viewSpace) drawPlayer(sel, true, now, sprites, selected);
     if (sprites) drawObjects(scene, 'upper');
+    drawDoors(scene);
+    drawHighlight();
     const tags = [];
     for (const [key, p] of players) if (p.space === viewSpace) { const t = playerTag(p, key === selected, sprites, key); if (t) tags.push(t); }
     if (sprites) tags.push(...nearbyTags(scene));
     drawTags(tags);
+    updateTip();
 
     if (errorText && players.size) banner(errorText);
     else if (!isArea(viewSpace) && missing) banner(`No map picture for “${viewSpace}”, showing a grid instead.`);
@@ -529,16 +823,16 @@ function drawHeatWorld() {
     }
 }
 
-function drawTrail(p) {
+function drawTrail(p, isSel) {
     if (p.trail.length < 2) return;
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.lineWidth = Math.max(1.5, Math.min(6, cam.zoom * 0.08));
+    ctx.lineWidth = Math.max(isSel ? 1.5 : 1, Math.min(isSel ? 6 : 3.5, cam.zoom * (isSel ? 0.08 : 0.05)));
     const n = p.trail.length;
     for (let i = 1; i < n; i++) {
         const a = p.trail[i - 1], b = p.trail[i];
         if (!a || !b || a.s !== viewSpace || b.s !== viewSpace) continue;
         const [ax, ay] = toScreen(a.x + .5, a.y + .5), [bx, by] = toScreen(b.x + .5, b.y + .5);
-        ctx.strokeStyle = `rgba(232,163,61,${0.08 + (i / n) * 0.55})`;
+        ctx.strokeStyle = isSel ? `rgba(232,163,61,${0.08 + (i / n) * 0.6})` : `rgba(111,183,232,${0.04 + (i / n) * 0.22})`;
         ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
     }
 }
@@ -585,9 +879,11 @@ function label(text, sub, x, y, isSel, more = 0, small = false) {
     }
 }
 
-function drawPlayer(p, isSel, now, sprites) {
+function drawPlayer(p, isSel, now, sprites, key) {
     const on = isOnline(p.data);
     const look = lookByName.get(keyFor(p.data.name));
+    if (sprites && look) hoverBox(p.disp.x - 0.05, p.disp.y - 0.95, 1.1, 1.95, { kind: 'player', key });
+    else { const r = Math.max(5, Math.min(18, cam.zoom * 0.26)) + 4, [cx, cy] = toScreen(p.disp.x + .5, p.disp.y + .5); hovers.push({ x0: cx - r, y0: cy - r, x1: cx + r, y1: cy + r, t: { kind: 'player', key } }); }
     const color = on ? (isSel ? ACCENT : OTHER) : OFF;
     if (sprites && look) {
         // a ring under the feet marks who's who, then the character itself
@@ -601,7 +897,7 @@ function drawPlayer(p, isSel, now, sprites) {
         ctx.globalAlpha = .9; ctx.strokeStyle = color; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.ellipse(fx, fy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
         ctx.globalAlpha = on ? 1 : 0.45;
-        drawLook(look, p.disp.x, p.disp.y, !!p.data.fl);
+        drawLook(look, p.disp.x, p.disp.y, !!p.data.fl, p.data.name, !on);   // offline players stand still
         ctx.globalAlpha = 1;
         return;
     }
@@ -631,15 +927,29 @@ function blit(im, x, y, w, h, flip) {
     ctx.save(); ctx.translate(x + w, y); ctx.scale(-1, 1); ctx.drawImage(im, 0, 0, w, h); ctx.restore();
 }
 // character: up to 9 layers from images/animations/<pose>/<part>1.png, drawn from half a tile left and one tile up
-function drawLook(look, tx, ty, flip) {
+// Animated: the look says "pose.frames.speed:…" (older scripts send just "pose", which plays the game's default stand).
+// All parts show the same frame; a part whose frame hasn't loaded yet shows frame 1 instead, so nothing flickers.
+function drawLook(look, tx, ty, flip, who, still) {
     const i = look.indexOf(':'); if (i < 0) return;
-    const pose = look.slice(0, i), z = cam.zoom / PX_PER_TILE;
+    const [pose, fr, sp] = look.slice(0, i).split(/[./]/), z = cam.zoom / PX_PER_TILE;
+    const def = ANIM_DEFAULTS[pose] || [1, 50];
+    const n = still ? 1 : animFrame(fr ? +fr : def[0], sp ? +sp : def[1], who || look);
     const [sx, sy] = toScreen(tx - 0.5, ty - 1);
     for (const part of look.slice(i + 1).split(',')) {
         if (!part) continue;
-        const im = img(`${IMG_BASE}animations/${pose}/${part}1.png`);
+        const im = (n > 1 && img(`${IMG_BASE}animations/${pose}/${part}${n}.png`)) || img(`${IMG_BASE}animations/${pose}/${part}1.png`);
         if (im) blit(im, sx, sy, im.naturalWidth * z, im.naturalHeight * z, flip);
     }
+}
+// The game moves to the next frame once its counter passes "speed" screen refreshes (about 60 a second), and never
+// faster than its 100 ms animation tick. Each character starts at its own point so a crowd doesn't move in lockstep.
+const ANIM_DEFAULTS = { stand: [2, 50] };
+function animFrame(frames, speed, who) {
+    frames = Math.max(1, Math.min(99, frames | 0));
+    if (frames < 2) return 1;
+    const period = Math.max(100, Math.ceil(((Math.max(0, speed) + 1) * 1000 / 60) / 100) * 100);
+    let h = 0; for (const c of String(who)) h = (h * 31 + c.charCodeAt(0)) | 0;
+    return Math.floor((performance.now() + (h & 0xffff)) / period) % frames + 1;
 }
 const fresh = live => live && Date.now() - live.t < 15000;
 function drawObjects(scene, layer) {
@@ -664,8 +974,8 @@ function liveEnts(scene) {
     const out = [], sharing = sharingNames(), now = performance.now();
     for (const { map } of scene) {
         const live = liveByMap.get(map); if (!fresh(live)) continue;
-        for (const n of live.npcs) out.push({ kind: 'npc', e: n });
-        for (const q of live.others) if (!sharing.has(String(q.name).toLowerCase())) out.push({ kind: 'player', e: q });
+        for (const n of live.npcs) out.push({ kind: 'npc', e: n, map });
+        for (const q of live.others) if (!sharing.has(String(q.name).toLowerCase())) out.push({ kind: 'player', e: q, map });
     }
     for (const it of out) {
         const st = ents.get(it.e.k); if (!st) continue;
@@ -677,9 +987,12 @@ function liveEnts(scene) {
 }
 function drawLive(scene) {
     const z = cam.zoom / PX_PER_TILE;
-    for (const { kind, e, st } of liveEnts(scene)) {
+    for (const { kind, e, st, map } of liveEnts(scene)) {
+        hoverBox(kind === 'npc' ? st.disp.x : st.disp.x - 0.05, kind === 'npc' ? st.disp.y - (e.h - 1) : st.disp.y - 0.95,
+            kind === 'npc' ? e.w : 1.1, kind === 'npc' ? e.h : 1.95, { kind: kind === 'npc' ? 'npc' : 'nearby', e, map });
         if (kind === 'npc') {
-            const im = img(`${IMG_BASE}npcs/${e.name}_stand1.png`);
+            const n = animFrame(e.frames, e.speed, e.k);
+            const im = img(`${IMG_BASE}npcs/${e.name}_${e.anim}${n}.png`) || img(`${IMG_BASE}npcs/${e.name}_${e.anim}1.png`) || img(`${IMG_BASE}npcs/${e.name}_stand1.png`);
             if (!im) continue;
             const [sx, sy] = toScreen(st.disp.x, st.disp.y - (e.h - 1));
             ctx.globalAlpha = 0.18; ctx.fillStyle = '#000';
@@ -688,7 +1001,7 @@ function drawLive(scene) {
             ctx.globalAlpha = 1;
             blit(im, sx, sy, im.naturalWidth * z, im.naturalHeight * z, e.left);
         } else if (e.look) {
-            drawLook(e.look, st.disp.x, st.disp.y, e.left);
+            drawLook(e.look, st.disp.x, st.disp.y, e.left, e.k);
         } else {
             const [x, y] = toScreen(st.disp.x + .5, st.disp.y + .5);
             ctx.fillStyle = OFF; ctx.beginPath(); ctx.arc(x, y, Math.max(4, cam.zoom * .18), 0, Math.PI * 2); ctx.fill();
@@ -746,7 +1059,14 @@ function openCrowd(hit, x, y) {
 const tagAt = (x, y) => tagHits.find(q => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1);
 function tapAt(x, y) {
     const hit = tagAt(x, y);
-    if (!hit) return closeCrowd();
+    if (!hit) {
+        closeCrowd();
+        const door = doorAt(x, y); if (door) return goThrough(door);
+        const h = hoverAt(x, y); if (!h) return;
+        if (touchTap) showTip(h.t, x, y, 4000);          // phones: a tap shows the card for a few seconds
+        if (h.t.kind === 'player') select(h.t.key);      // clicking someone follows them
+        return;
+    }
     if (hit.members.length > 1) return openCrowd(hit, x, y);
     closeCrowd();
     if (hit.t.kind === 'player') select(hit.t.key);   // clicking a name follows that player
@@ -760,9 +1080,10 @@ function whereInside(map) {
     if (/^inside/.test(suffix)) return 'inside';
     return suffix.replace(/_/g, ' ').replace(/(\D)(\d+)$/, '$1 $2');
 }
-function drawInside(p, now) {   // someone inside a building: hollow marker in the middle of the map outside
-    const o = gridOffset(parentMap(p.data.map));
-    const [x, y] = toScreen(o.x + WORLD.mapW / 2, o.y + WORLD.mapH / 2);
+function drawInside(p, now) {   // someone inside a building: hollow marker on its door (if known), else the middle of the map outside
+    const d = doorInto(p.data.map);
+    const o = d ? gridOffset(d.a) : gridOffset(parentMap(p.data.map));
+    const [x, y] = d ? toScreen(o.x + d.fx + .5, o.y + d.fy + .5) : toScreen(o.x + WORLD.mapW / 2, o.y + WORLD.mapH / 2);
     const r = Math.max(5, Math.min(14, cam.zoom * 0.22));
     ctx.strokeStyle = isOnline(p.data) ? OTHER : OFF; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
@@ -782,6 +1103,333 @@ function banner(text) {
     bannerEl.hidden = !text; bannerEl.textContent = text || '';
 }
 
+
+// ---------- Doors ----------
+// world/links/<from map>/<to map>/<browser> = "fx|fy|tx|ty|uses;…": spots where a player walked from one map into another.
+// Each browser only reports a door after using it twice while walking (teleports, deaths and /stuck are left out by
+// the script). Here a door counts once two different players agree on it (same tiles, give or take one), or one player
+// has used it at least 4 times. Moving whole blocks of the map (joins) always needs two players.
+const EDGE_VOTERS = 2, DOOR_VOTERS = 2, DOOR_SOLO_USES = 4;
+function edgeDir(l) {   // walked off one surface map's edge straight onto the next one: which way (in grid steps)
+    if (!GRID_RE.test(l.a) || !GRID_RE.test(l.b)) return null;
+    const W1 = WORLD.mapW - 1, H1 = WORLD.mapH - 1, N = WORLD.yUp ? 1 : -1;
+    if (l.fx >= W1 && l.tx <= 0 && Math.abs(l.fy - l.ty) <= 1) return [1, 0];
+    if (l.fx <= 0 && l.tx >= W1 && Math.abs(l.fy - l.ty) <= 1) return [-1, 0];
+    if (l.fy <= 0 && l.ty >= H1 && Math.abs(l.fx - l.tx) <= 1) return [0, N];
+    if (l.fy >= H1 && l.ty <= 0 && Math.abs(l.fx - l.tx) <= 1) return [0, -N];
+    return null;
+}
+function parseLinks(val) {
+    const out = [];
+    let budget = 5000;
+    for (const [a, bs] of Object.entries(val || {})) for (const [b, votes] of Object.entries(bs || {})) {
+        if (a === b || --budget < 0) continue;
+        const cl = [];
+        for (const [uid, str] of Object.entries(votes || {})) for (const part of String(str).split(';').slice(0, 4)) {
+            const v = part.split('|').map(Number);
+            if (v.length !== 5 || v.some(q => !Number.isFinite(q))) continue;
+            const [fx, fy, tx, ty, uses] = v;
+            let c = cl.find(q => Math.abs(q.fx - fx) <= 1 && Math.abs(q.fy - fy) <= 1 && Math.abs(q.tx - tx) <= 1 && Math.abs(q.ty - ty) <= 1);
+            if (!c) cl.push(c = { a, b, fx, fy, tx, ty, uids: new Set(), n: 0 });
+            if (uses > c.n) Object.assign(c, { fx, fy, tx, ty, n: uses });   // the most-used report decides the exact tiles
+            c.uids.add(uid);
+        }
+        for (const c of cl) {
+            c.voters = c.uids.size; delete c.uids;
+            if (c.voters >= DOOR_VOTERS || c.n >= DOOR_SOLO_USES) { c.edge = edgeDir(c); out.push(c); }
+        }
+    }
+    return out;
+}
+function setLinks(val) {
+    doorLinks = parseLinks(val);
+    for (const l of doorLinks) for (const m of [l.a, l.b]) if (GRID_RE.test(m) && !gridMaps.has(m)) learnMap(m);
+    if (computeLearned()) rebuildRegions();
+}
+// Surface blocks (maps close together) start where their numbers put them (plus config shifts). Starting from the
+// mainland, a block that someone walked into from an already-placed block is moved to sit right next to it.
+function computeLearned() {
+    const list = [...gridMaps];
+    const base = new Map(list.map(m => [m, gridXY(m, true)]));
+    const parent = new Map(list.map(m => [m, m]));
+    const find = m => { while (parent.get(m) !== m) m = parent.get(m); return m; };
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+        const a = base.get(list[i]), b = base.get(list[j]);
+        if (Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) <= JOIN) parent.set(find(list[j]), find(list[i]));
+    }
+    const edges = doorLinks.filter(l => l.edge && l.voters >= EDGE_VOTERS && base.has(l.a) && base.has(l.b) && find(l.a) !== find(l.b));
+    const shift = new Map();
+    if (edges.length) {
+        const sizes = new Map(); for (const m of list) sizes.set(find(m), (sizes.get(find(m)) || 0) + 1);
+        const anchor = base.has('m1000_1000') ? find('m1000_1000') : [...sizes].sort((p, q) => q[1] - p[1])[0][0];
+        const members = new Map(); for (const m of list) { const r = find(m); if (!members.has(r)) members.set(r, []); members.get(r).push(m); }
+        const taken = new Set();   // grid spots already used by placed blocks
+        const place = (grp, s) => { shift.set(grp, s); for (const m of members.get(grp)) { const p = base.get(m); taken.add((p[0] + s[0]) + ',' + (p[1] + s[1])); } };
+        const fits = (grp, s) => members.get(grp).every(m => { const p = base.get(m); return !taken.has((p[0] + s[0]) + ',' + (p[1] + s[1])); });
+        place(anchor, [0, 0]);
+        // also keep clear of blocks nobody walked to yet (they stay where they are)
+        for (const [grp] of members) if (grp !== anchor && !edges.some(l => find(l.a) === grp || find(l.b) === grp)) place(grp, [0, 0]);
+        const refused = new Set();
+        for (let more = true; more;) {
+            more = false;
+            for (const l of edges) {
+                const ga = find(l.a), gb = find(l.b), [ax, ay] = base.get(l.a), [bx, by] = base.get(l.b), [dx, dy] = l.edge;
+                let grp = null, s = null;
+                if (shift.has(ga) && !shift.has(gb)) { const q = shift.get(ga); grp = gb; s = [ax + q[0] + dx - bx, ay + q[1] + dy - by]; }
+                else if (shift.has(gb) && !shift.has(ga)) { const q = shift.get(gb); grp = ga; s = [bx + q[0] - dx - ax, by + q[1] - dy - ay]; }
+                if (!grp || refused.has(grp + s)) continue;
+                if (fits(grp, s)) { place(grp, s); more = true; } else refused.add(grp + s);   // would land on top of other maps: wrong report, ignore
+            }
+        }
+    }
+    const next = new Map();
+    for (const m of list) { const s = shift.get(find(m)); next.set(base.get(m).join(','), s && (s[0] || s[1]) ? s : null); }
+    const sig = [...next].filter(e => e[1]).map(e => e[0] + ':' + e[1]).sort().join(' ');
+    if (sig === learnedSig) return false;
+    learnedSig = sig; learnedBase = sig ? next : new Map(); learnedCache.clear();
+    queueMicrotask(() => {   // move dots to the new spots (old trails were drawn in the old layout)
+        for (const p of players.values()) { const q = toSpace(p.data.map, p.data.x, p.data.y); p.from = { ...q }; p.to = { ...q }; p.disp = { ...q }; p.trail = []; }
+    });
+    return true;
+}
+const doorInto = map => doorLinks.find(l => l.b === map && !l.edge && gridOffset(l.a));
+function destName(map) {
+    if (PLACE_NAMES[map]) return PLACE_NAMES[map];
+    const suffix = suffixOf(map);
+    if (suffix && ROOM_RE.test(suffix)) { const w = whereInside(map); return w[0].toUpperCase() + w.slice(1); }
+    const L = layerOf(map); if (L) return areaByMap.get(map) || layerLabel(L);
+    if (isZoneMap(map)) { const z = zones.find(q => q.maps.includes(map)); if (z) return zoneName(z); }
+    return areaByMap.get(map) || placeName({ map });
+}
+let doorHits = [];
+function drawDoors(scene) {
+    doorHits = [];
+    if (cam.zoom < 10 || !doorLinks.length) return;
+    const r = Math.max(5, Math.min(13, cam.zoom * 0.2));
+    for (const { map, o } of scene) for (const l of doorLinks) {
+        if (l.a !== map || l.edge) continue;
+        const cx = o.x + l.fx + .5, cy = o.y + l.fy + .5;
+        if (!inView(cx - 1, cy - 1, 2, 2)) continue;
+        const [x, y] = toScreen(cx, cy);
+        ctx.fillStyle = 'rgba(14,16,19,.82)'; ctx.strokeStyle = ACCENT; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        // a little doorway with an arrow through it
+        ctx.beginPath(); ctx.moveTo(x - r * .45, y + r * .45); ctx.lineTo(x - r * .45, y - r * .2); ctx.arc(x, y - r * .2, r * .45, Math.PI, 0); ctx.lineTo(x + r * .45, y + r * .45); ctx.stroke();
+        const name = destName(l.b);
+        if (cam.zoom >= 22) {
+            ctx.font = SUB_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+            const t = '→ ' + name, w = ctx.measureText(t).width + 10;
+            ctx.fillStyle = 'rgba(14,16,19,.82)'; roundRect(x - w / 2, y + r + 3, w, 16, 5); ctx.fill();
+            ctx.fillStyle = ACCENT; ctx.fillText(t, x, y + r + 5);
+        }
+        doorHits.push({ x0: x - r - 3, y0: y - r - 3, x1: x + r + 3, y1: y + r + 3, l });
+    }
+}
+const doorAt = (x, y) => (doorHits.find(q => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1) || {}).l;
+function goThrough(l) {   // clicking a door shows where it leads
+    const sp = spaceOf(l.b), p = toSpace(l.b, l.tx, l.ty);
+    viewRegion = sp; stopFollow();
+    fittedFor = sp + ':overview';
+    cam.zoom = Math.max(cam.zoom, 28); cam.x = p.x + .5; cam.y = p.y + .5;
+}
+
+
+// ---------- Hover cards ----------
+// Point at a player, NPC or door to see more about it (on phones: tap it). Every frame, everything drawn that can be
+// pointed at leaves a box here; the last one drawn is on top.
+let hovers = [], touchTap = false;
+const mouse = { x: 0, y: 0, in: false };
+const tipEl = $('tip');
+let tipKey = '', tipAt = 0, tipPinned = 0, tipPinnedTarget = null, tipPinnedXY = null;
+function hoverBox(x, y, w, h, t) {
+    const [x0, y0] = toScreen(x, y), [x1, y1] = toScreen(x + w, y + h);
+    hovers.push({ x0, y0, x1, y1, t });
+}
+function hoverAt(x, y) {
+    for (let i = hovers.length - 1; i >= 0; i--) { const q = hovers[i]; if (x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1) return q; }
+    return null;
+}
+const titleCase = s => String(s).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+function hpBar(hp, mhp) {
+    if (!(mhp > 0)) return '';
+    const f = Math.max(0, Math.min(1, hp / mhp)), col = f > .5 ? 'var(--good)' : f > .25 ? 'var(--accent)' : 'var(--bad)';
+    return `<div class="tip-hp"><span class="tip-bar"><i style="width:${Math.round(f * 100)}%;background:${col}"></i></span><span>${hp}/${mhp}</span></div>`;
+}
+function tipHtml(t) {
+    if (t.kind === 'player') {
+        const p = players.get(t.key); if (!p) return '';
+        const d = p.data, on = isOnline(d), act = on ? activity(d.act) : '';
+        return `<div class="tip-h"><b>${esc(d.name)}</b>${act ? `<span class="act">${esc(act)}</span>` : ''}</div>
+            <div class="tip-m">${esc(placeName(d))} (${d.tx ?? Math.floor(d.x)}, ${d.ty ?? Math.floor(d.y)})</div>
+            ${d.lvl ? `<div class="tip-m">total level ${d.lvl}</div>` : ''}${hpBar(d.hp, d.mhp)}
+            <div class="tip-m">${on ? '<span style="color:var(--good)">online</span>' : 'offline'} · ${ago(Date.now() - d.t)}${outdated(d) ? ' · old script' : ''}</div>
+            ${t.key === selected ? '' : '<div class="tip-k">click to follow</div>'}`;
+    }
+    if (t.kind === 'nearby') return `<div class="tip-h"><b>${esc(t.e.name)}</b></div><div class="tip-m">${esc(placeLabel(t.map))} (${Math.floor(t.e.x)}, ${Math.floor(t.e.y)})</div>
+            <div class="tip-k">nearby player · not sharing their own position</div>`;
+    if (t.kind === 'npc') {
+        const e = t.e, f = e.flags || '';
+        const chips = [f.includes('a') ? '<span class="tip-c bad">aggressive</span>' : '', f.includes('c') ? '<span class="tip-c">in combat</span>' : '', f.includes('s') ? '<span class="tip-c gold">shiny</span>' : ''].join('');
+        return `<div class="tip-h"><b>${esc(e.label || titleCase(e.name))}</b>${chips}</div>${hpBar(e.hp, e.mhp)}
+            <div class="tip-m">${esc(placeLabel(t.map))} (${Math.floor(e.x)}, ${Math.floor(e.y)})</div>`;
+    }
+    if (t.kind === 'door') return `<div class="tip-h"><b>→ ${esc(destName(t.l.b))}</b></div><div class="tip-k">a way through, found by players · click to go there</div>`;
+    return '';
+}
+function placeTip(x, y) {
+    const r = tipEl.getBoundingClientRect();
+    let left = x + 16, top = y + 16;
+    if (left + r.width > W - 8) left = x - r.width - 16;
+    if (top + r.height > H - 8) top = y - r.height - 16;
+    tipEl.style.left = Math.max(8, left) + 'px'; tipEl.style.top = Math.max(8, top) + 'px';
+}
+function showTip(t, x, y, ms) { tipPinned = Date.now() + ms; tipPinnedTarget = t; tipPinnedXY = [x, y]; tipKey = ''; }
+const tipId = t => t.kind === 'player' ? 'p' + t.key : t.kind === 'door' ? 'd' + t.l.a + t.l.b + t.l.fx + t.l.fy : (t.e && t.e.k) || '';
+function updateTip() {
+    let t = null, x = mouse.x, y = mouse.y;
+    if (Date.now() < tipPinned) { t = tipPinnedTarget; [x, y] = tipPinnedXY; }
+    else if (mouse.in && !drag && !pinch && crowd.hidden) {
+        const door = doorAt(mouse.x, mouse.y);
+        if (door) t = { kind: 'door', l: door };
+        else if (!tagAt(mouse.x, mouse.y)) { const h = hoverAt(mouse.x, mouse.y); t = h && h.t; }
+    }
+    if (!t) { if (!tipEl.hidden) tipEl.hidden = true; tipKey = ''; return; }
+    const id = tipId(t);
+    if (id !== tipKey || Date.now() - tipAt > 400) {   // hp, place and "seen ago" change: refresh a few times a second
+        const html = tipHtml(t);
+        if (!html) { tipEl.hidden = true; return; }
+        if (tipEl.innerHTML !== html) tipEl.innerHTML = html;
+        tipKey = id; tipAt = Date.now();
+    }
+    tipEl.hidden = false; placeTip(x, y);
+}
+
+
+// ---------- Alerts ----------
+// Friends coming online (and optionally going offline), and anyone arriving at a watched place. Runs in this page only,
+// so it works while the map is open; the list lives in this browser's storage.
+const AL_KEY = 'dsLiveMap_alerts';
+let AL = { friends: [], places: [], offline: false, sound: true, desktop: false };
+try { AL = Object.assign(AL, JSON.parse(localStorage.getItem(AL_KEY) || '{}')); } catch (e) { /* storage blocked: alerts for this visit only */ }
+const saveAL = () => { try { localStorage.setItem(AL_KEY, JSON.stringify(AL)); } catch (e) { /* fine */ } renderAlerts(); };
+const lc = s => String(s || '').trim().toLowerCase();
+const isFriend = n => AL.friends.includes(lc(n));
+function toggleFriend(n) {
+    const k = lc(n); if (!k) return;
+    AL.friends = isFriend(k) ? AL.friends.filter(f => f !== k) : [...AL.friends, k].slice(-100);
+    seen.delete('f|' + k); saveAL(); renderList();
+}
+// --- delivery: on-page toast, a short sound, desktop notification and a count in the tab title while hidden
+const toastsEl = $('toasts');
+let audio = null, unseen = 0;
+const baseTitle = document.title;
+document.addEventListener('pointerdown', () => { if (!audio && AL.sound) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { /* no audio */ } } }, { once: true });
+function beep(quiet) {
+    if (!AL.sound || quiet) return;
+    try {
+        audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+        const t = audio.currentTime;
+        for (const [f, d] of [[660, 0], [880, 0.12]]) {
+            const o = audio.createOscillator(), g = audio.createGain();
+            o.type = 'sine'; o.frequency.value = f; o.connect(g); g.connect(audio.destination);
+            g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.12, t + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.18);
+            o.start(t + d); o.stop(t + d + 0.2);
+        }
+    } catch (e) { /* audio blocked until the page is clicked */ }
+}
+function alertNow(title, body, key, quiet) {
+    const el = document.createElement('div');
+    el.className = 'toast' + (quiet ? ' quiet' : '');
+    el.innerHTML = `${esc(title)}<small>${esc(body)}</small>`;
+    el.onclick = () => { if (key && players.has(key)) select(key); el.remove(); };
+    toastsEl.prepend(el);
+    while (toastsEl.children.length > 4) toastsEl.lastChild.remove();
+    setTimeout(() => el.remove(), quiet ? 6000 : 12000);
+    beep(quiet);
+    if (document.hidden) {
+        unseen++; document.title = `(${unseen}) ${baseTitle}`;
+        if (AL.desktop && !quiet && 'Notification' in window && Notification.permission === 'granted') {
+            try { const n = new Notification(title, { body, tag: 'flatmmo-' + title }); n.onclick = () => { window.focus(); if (key && players.has(key)) select(key); n.close(); }; } catch (e) { /* some phones only allow this from a service worker */ }
+        }
+    }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { unseen = 0; document.title = baseTitle; } });
+// --- watching: compare each player's state with the last check, once a second
+const seen = new Map();   // 'f|name' -> online?, 'p|key' -> place they're at
+let alertsArmed = false;   // the first checks after the page opens only learn who is where, without alerting
+setTimeout(() => { alertsArmed = true; }, 6000);
+const atPlace = (d, w) => { const k = lc(w); return [placeName(d), d.area, destName(d.map), d.map].some(s => lc(s).includes(k)); };
+function checkAlerts() {
+    const byName = new Map();
+    for (const [key, p] of players) byName.set(lc(p.data.name), [key, p]);
+    for (const f of AL.friends) {
+        const hit = byName.get(f), on = !!(hit && isOnline(hit[1].data));
+        const was = seen.get('f|' + f);
+        if (alertsArmed && was !== undefined && on !== was) {
+            const d = hit && hit[1].data;
+            if (on) alertNow(`★ ${d.name} is online`, `${placeName(d)} (${d.tx ?? Math.floor(d.x)}, ${d.ty ?? Math.floor(d.y)})`, hit[0]);
+            else if (AL.offline) alertNow(`${d ? d.name : f} went offline`, d ? 'last at ' + placeName(d) : '', hit && hit[0], true);
+        }
+        seen.set('f|' + f, on);
+    }
+    for (const [key, p] of players) {
+        const d = p.data;
+        const here = isOnline(d) ? AL.places.filter(w => atPlace(d, w)).join('|') : '';
+        const was = seen.has('p|' + key) ? seen.get('p|' + key) : (alertsArmed ? '' : undefined);   // someone new after the start counts as arriving
+        if (alertsArmed && was !== undefined) for (const w of here.split('|').filter(Boolean)) if (!String(was).split('|').includes(w))
+            alertNow(`${d.name} arrived at ${titleCase(w)}`, `${placeName(d)} (${d.tx ?? Math.floor(d.x)}, ${d.ty ?? Math.floor(d.y)})`, key);
+        seen.set('p|' + key, here);
+    }
+    const n = AL.friends.filter(f => seen.get('f|' + f)).length;
+    alertsBtn.textContent = n ? `alerts · ${n}★` : 'alerts';
+    alertsBtn.classList.toggle('on', !!(AL.friends.length || AL.places.length));
+}
+setInterval(checkAlerts, 1000);
+// --- the panel
+const alertsEl = $('alerts'), alertsBtn = $('alertsBtn');
+alertsBtn.onclick = () => { alertsEl.hidden = !alertsEl.hidden; if (!alertsEl.hidden) renderAlerts(); };
+$('alertsClose').onclick = () => { alertsEl.hidden = true; };
+function chip(text, on, remove) {
+    const c = document.createElement('span'); c.className = 'chip' + (on ? ' on' : '');
+    c.innerHTML = `${esc(text)}<button type="button" aria-label="Remove">×</button>`;
+    c.querySelector('button').onclick = remove; return c;
+}
+function renderAlerts() {
+    if (alertsEl.hidden) return;
+    const fl = $('alFriends'), pl = $('alPlaces');
+    fl.innerHTML = ''; pl.innerHTML = '';
+    for (const f of AL.friends) {
+        const hit = [...players.values()].find(p => lc(p.data.name) === f);
+        fl.appendChild(chip((hit ? hit.data.name : f) + (hit && isOnline(hit.data) ? ' · online' : ''), hit && isOnline(hit.data), () => toggleFriend(f)));
+    }
+    if (!AL.friends.length) fl.innerHTML = '<span class="none">No friends yet.</span>';
+    for (const w of AL.places) pl.appendChild(chip(titleCase(w), false, () => { AL.places = AL.places.filter(q => q !== w); saveAL(); }));
+    if (!AL.places.length) pl.innerHTML = '<span class="none">No places watched.</span>';
+    $('alOffline').checked = AL.offline; $('alSound').checked = AL.sound; $('alDesktop').checked = AL.desktop && 'Notification' in window && Notification.permission === 'granted';
+    $('alNames').innerHTML = [...players.values()].map(p => `<option value="${esc(p.data.name)}">`).join('');
+    const names = new Set([...areaByMap.values()].map(a => a.replace(/^Town:\s*/i, '')));
+    for (const L of layersKnown()) names.add(layerLabel(L));
+    for (const z of zones) names.add(zoneName(z));
+    for (const n of Object.values(PLACE_NAMES)) names.add(n);
+    $('alPlaceNames').innerHTML = [...names].sort().map(n => `<option value="${esc(n)}">`).join('');
+}
+$('alFriendForm').onsubmit = e => { e.preventDefault(); const v = lc($('alFriendIn').value); if (v && !isFriend(v)) toggleFriend(v); $('alFriendIn').value = ''; };
+$('alPlaceForm').onsubmit = e => {
+    e.preventDefault(); const v = lc($('alPlaceIn').value).slice(0, 40);
+    if (v && !AL.places.includes(v)) { AL.places = [...AL.places, v].slice(-30); for (const k of [...seen.keys()]) if (k.startsWith('p|')) seen.delete(k); saveAL(); }
+    $('alPlaceIn').value = '';
+};
+$('alOffline').onchange = e => { AL.offline = e.target.checked; saveAL(); };
+$('alSound').onchange = e => { AL.sound = e.target.checked; saveAL(); if (AL.sound) beep(); };
+$('alDesktop').onchange = async e => {
+    if (!e.target.checked) { AL.desktop = false; return saveAL(); }
+    if (!('Notification' in window)) { e.target.checked = false; return alertNow('Desktop notifications not supported', 'This browser cannot show them.', null, true); }
+    const r = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    AL.desktop = r === 'granted'; e.target.checked = AL.desktop;
+    if (!AL.desktop) alertNow('Notifications blocked', 'Allow them for this site in your browser settings to use this.', null, true);
+    saveAL();
+};
+
 // ---------- Controls ----------
 function setZoom(z, cx = W / 2, cy = H / 2) {   // zoom around a screen point
     const nz = Math.max(0.4, Math.min(160, z));
@@ -800,6 +1448,18 @@ $('fitWorld').onclick = () => {
     stopFollow(); fittedFor = null;
 };
 followBtn.onclick = () => { follow = !follow; followBtn.classList.toggle('on', follow); };
+// trails: all (followed one bright, others faint) -> one (only the followed player) -> off
+const TRAIL_MODES = ['all', 'one', 'off'];
+let trailMode = 'all';
+try { if (TRAIL_MODES.includes(localStorage.getItem('dsLiveMap_trails'))) trailMode = localStorage.getItem('dsLiveMap_trails'); } catch (e) { /* storage may be blocked */ }
+const trailsBtn = $('trails');
+function showTrailMode() { trailsBtn.textContent = 'trails · ' + trailMode; trailsBtn.classList.toggle('on', trailMode !== 'off'); }
+trailsBtn.onclick = () => {
+    trailMode = TRAIL_MODES[(TRAIL_MODES.indexOf(trailMode) + 1) % TRAIL_MODES.length];
+    try { localStorage.setItem('dsLiveMap_trails', trailMode); } catch (e) { /* fine */ }
+    showTrailMode();
+};
+showTrailMode();
 heatBtn.onclick = () => { showHeat = !showHeat; heatBtn.classList.toggle('on', showHeat); if (showHeat) startHeat(); };
 $('copyLink').onclick = async () => {
     try { await navigator.clipboard.writeText(location.href); $('copyLink').textContent = 'copied!'; }
@@ -814,9 +1474,10 @@ function renderRegions() {
     const opts = regions.map(r => opt(r.id, regions.length > 1 ? `Surface · ${regionName(r)}` : 'Surface',
         count(p => p.space === r.id || (!isArea(p.space) && regionNear(parentMap(p.data.map)) === r.id))));
     for (const L of layersKnown()) opts.push(opt('U:' + L, layerLabel(L), count(p => p.space === 'U:' + L)));
+    for (const z of [...zones].sort((a, b) => zoneName(a).localeCompare(zoneName(b)))) opts.push(opt(z.id, zoneName(z), count(p => p.space === z.id)));
     const known = isArea(viewSpace);
     const sel = selected && players.get(selected);
-    const here = sel && sel.space === viewSpace ? placeName(sel.data) : viewSpace;
+    const here = sel && sel.space === viewSpace ? placeName(sel.data) : destName(viewSpace);
     const html = (known ? '' : `<option value="" selected>${esc(here)}</option>`) + opts.join('');
     if (regionSel.dataset.html !== html) { regionSel.innerHTML = html; regionSel.dataset.html = html; }
 }
@@ -838,7 +1499,10 @@ canvas.addEventListener('pointerdown', e => {
     if (pointers.size === 1) { drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false }; canvas.classList.add('dragging'); }
     if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: cam.zoom }; drag = null; }
 });
+canvas.addEventListener('pointerleave', () => { mouse.in = false; });
 canvas.addEventListener('pointermove', e => {
+    if (e.pointerType === 'mouse') { mouse.x = e.clientX; mouse.y = e.clientY; mouse.in = true; }
+    if (!pointers.size) canvas.style.cursor = (tagAt(e.clientX, e.clientY) || doorAt(e.clientX, e.clientY) || (hoverAt(e.clientX, e.clientY) || {}).t?.kind === 'player') ? 'pointer' : '';
     if (!pointers.has(e.pointerId)) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pinch && pointers.size === 2) {
@@ -854,7 +1518,7 @@ canvas.addEventListener('pointermove', e => {
 });
 canvas.addEventListener('pointermove', e => { if (!pointers.size) canvas.style.cursor = tagAt(e.clientX, e.clientY) ? 'pointer' : ''; });
 const endPointer = e => {
-    if (e.type === 'pointerup' && drag && !drag.moved && !pinch && pointers.size === 1) tapAt(e.clientX, e.clientY);
+    if (e.type === 'pointerup' && drag && !drag.moved && !pinch && pointers.size === 1) { touchTap = e.pointerType !== 'mouse'; tapAt(e.clientX, e.clientY); }
     pointers.delete(e.pointerId);
     if (pointers.size < 2) pinch = null;
     if (!pointers.size) { drag = null; canvas.classList.remove('dragging'); }
@@ -866,8 +1530,14 @@ canvas.addEventListener('pointercancel', endPointer);
 function learnMap(map, area) {
     if (!map) return;
     if (area && area !== 'None' && area !== 'n/a') areaByMap.set(map, area);
-    if (gridOffset(map)) { addGridMaps([map]); return; }
-    if (layerOf(map) && parentMap(map)) { if (!knownUnder.has(map)) { knownUnder.add(map); getMapImage(map); } }
+    // only once its picture really exists, so a glitched name (e.g. a half-loaded "m1013_114") never lands on the map
+    const mi = getMapImage(map);
+    const place = () => {
+        if (gridOffset(map)) addGridMaps([map]);
+        else if (layerOf(map) && parentMap(map)) knownUnder.add(map);
+        else if (isZoneMap(map)) addZoneMap(map);
+    };
+    if (mi.ok) place(); else mi.img.addEventListener('load', place, { once: true });
 }
 
 // ---------- Data sources ----------
@@ -889,11 +1559,51 @@ async function startFirebase() {
     d.onChildRemoved(recent, s => players.delete(s.key), onErr);
     // sprites
     d.onValue(d.ref(db, 'looks'), s => { lookByName.clear(); for (const [k, v] of Object.entries(s.val() || {})) lookByName.set(k, String(v)); });
-    d.onValue(d.ref(db, 'world/objects'), s => { objectsByMap.clear(); for (const [k, v] of Object.entries(s.val() || {})) { objectsByMap.set(k, parseObjects(v)); learnMap(k); } });
+    // map objects (world/props) and live NPCs / nearby players (world/live) are fetched per map, only for maps on screen:
+    // see syncSubs below. (The older world/objects had indoor objects mixed into outdoor maps and is no longer read.)
     // self-learning: every map anyone with the script has visited, with its area name
     d.onValue(d.ref(db, 'world/maps'), s => { for (const [k, v] of Object.entries(s.val() || {})) learnMap(k, v && v.area); });
-    d.onValue(d.ref(db, 'world/live'), s => { for (const [k, v] of Object.entries(s.val() || {})) parseLive(k, v || {}); });
+    // doors and map joins players have walked through (only small: a few numbers per door)
+    d.onValue(d.ref(db, 'world/links'), s => setLinks(s.val()));
+    setInterval(syncSubs, 500);
     if (showHeat) startHeat();
+}
+
+// ---------- Fetch only what's on screen ----------
+// Each viewer listens to world/live/<map> and world/props/<map> only for maps in view, and only when zoomed in enough to
+// see sprites. Maps that leave the screen are dropped after a few seconds. This keeps Firebase downloads small as more
+// people use the map.
+const subs = new Map();   // "live|map" or "props|map" -> { off, last }
+const LIVE_LINGER_MS = 8000, PROPS_LINGER_MS = 30000;
+function mapsOnScreen() {
+    if (cam.zoom < 6) return [];   // zoomed out: only dots are drawn, so nothing to fetch
+    const scene = isArea(viewSpace) ? placedMaps(viewSpace) : [{ map: viewSpace, o: { x: 0, y: 0 } }];
+    return scene.filter(({ o }) => o && inView(o.x - 2, o.y - 2, WORLD.mapW + 4, WORLD.mapH + 4)).map(({ map }) => map);
+}
+function syncSubs() {
+    if (!fb) return;
+    const now = Date.now();
+    for (const map of mapsOnScreen()) {
+        const key = keyFor(map);
+        for (const kind of ['live', 'props']) {
+            const id = kind + '|' + map;
+            const sub = subs.get(id);
+            if (sub) { sub.last = now; continue; }
+            const off = fb.onValue(fb.ref(fb.db, `world/${kind}/${key}`), snap => {
+                const v = snap.val();
+                if (kind === 'live') { if (v) parseLive(map, v); else liveByMap.delete(map); }
+                else if (v) objectsByMap.set(map, parseObjects(v));
+            });
+            subs.set(id, { off, last: now });
+        }
+    }
+    for (const [id, sub] of subs) {
+        const live = id.startsWith('live|');
+        if (now - sub.last > (live ? LIVE_LINGER_MS : PROPS_LINGER_MS)) {
+            sub.off(); subs.delete(id);
+            if (live) liveByMap.delete(id.slice(5));   // objects stay cached; they rarely change
+        }
+    }
 }
 
 function startHeat() {
@@ -943,7 +1653,16 @@ function startDemo() {
     // a crowd at the Riverside bank, to show how overlapping names fold together
     const crowdNames = ['bank_stander', 'tradez', 'noob_fisher', 'xXslayerXx', 'mia', 'grandpa_joe'];
     crowdNames.forEach((n, i) => upsert('crowd' + i, { name: n, map: 'm1001_1000', x: 12 + (i % 3) * 0.3, y: 6 + Math.floor(i / 3) * 0.3, tx: 12, ty: 6, online: true, t: Date.now(), area: 'Riverside', act: i % 2 ? 'stand' : 'fishing', lvl: 100 + i * 37 }));
+    demoLinks();
     setInterval(() => { for (const k of ['demo2', 'demo3', 'demo4', 'demo5', 'demo6', 'demo7', 'demo8', ...crowdNames.map((_, i) => 'crowd' + i)]) { const p = players.get(k); if (p) p.data.t = Date.now(); } }, 1000);
+}
+function demoLinks() {
+    const v = (fx, fy, tx, ty, n) => ({ demoA: `${fx}|${fy}|${tx}|${ty}|${n}`, demoB: `${fx}|${fy}|${tx}|${ty}|${n}` });
+    setLinks({
+        m1001_1001: { m1001_1001_inside1: v(12, 6, 11, 12, 5) },
+        m1001_1001_inside1: { m1001_1001: v(11, 13, 12, 7, 5) },
+        m1000_1000: { m1001_1000: v(23, 8, 0, 8, 9) },   // an edge crossing: joins, no door marker
+    });
 }
 function demoHeat() {
     heatData = {};
@@ -955,6 +1674,7 @@ function demoHeat() {
 }
 
 resize();
+(C.namedMaps || []).forEach(m => learnMap(m));   // built-in named maps (each appears once its picture loads)
 fitRegion(mainRegion());
 requestAnimationFrame(frame);
 if (DEMO) startDemo();
