@@ -212,6 +212,8 @@ const objectsByMap = new Map();  // map -> [{ f, x, y, layers }]
 const liveByMap = new Map();     // map -> { t, npcs: [...], others: [...] }
 const ents = new Map();          // "map|id" -> { from, to, disp, start, seen } for smooth NPC / nearby-player movement
 const imgCache = new Map();
+const imgBad = url => !!(imgCache.get(url) || {}).bad;
+const standFrame = (who, still) => still ? 1 : animFrame(2, 50, who);
 function img(url) {
     let i = imgCache.get(url);
     if (!i) { i = new Image(); i.onerror = () => { i.bad = true; }; i.src = url; imgCache.set(url, i); }
@@ -273,7 +275,9 @@ function parsePath(map, s) {
 }
 
 // d = { name, map, x, y, tx, ty, online, t (our clock), area, act, hp, mhp, lvl, path }
+let hiddenNames = new Set();   // names the map's owner hid (admin page)
 function upsert(key, d) {
+    if (hiddenNames.has(String(key).toLowerCase())) { players.delete(key); return; }
     if (typeof d.x !== 'number' || typeof d.y !== 'number') return;
     if (tooOld(d)) { players.delete(key); blocked.set(key, d); if (selected === key) selected = null; return; }
     blocked.delete(key);
@@ -534,10 +538,15 @@ function renderPlaces(places, words) {
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'row place';
         const kind = e.kind === 'npc' ? 'npc' : e.kind === 'obj' ? (e.pts.length > 1 ? '×' + e.pts.length : '') : 'area';
-        const where = e.kind === 'space' ? 'whole area' : e.kind === 'area' ? `${e.maps.length} map${e.maps.length > 1 ? 's' : ''}` : placeLabel(e.map);
+        let where = e.kind === 'space' ? 'whole area' : e.kind === 'area' ? `${e.maps.length} map${e.maps.length > 1 ? 's' : ''}` : placeLabel(e.map);
+        if (e.kind === 'obj') { const r = respawnNote(e); if (r) where += ' · ' + r; }
         b.innerHTML = `<span class="pin"></span><span class="who"><span class="name">${esc(e.name)}</span>${kind ? `<span class="act">${esc(kind)}</span>` : ''}
-            <span class="meta">${esc(where)}</span></span>`;
-        b.onclick = () => goToPlace(e);
+            <span class="meta">${esc(where)}</span></span>${e.kind === 'obj' || e.kind === 'npc' ? '<span class="route-btn wiki-btn" role="link" title="Look it up on flatmmo.wiki">wiki</span>' : ''}<span class="route-btn" role="button" title="Directions to here">route</span>`;
+        b.onclick = ev => {
+            if (ev.target.classList.contains('wiki-btn')) { ev.stopPropagation(); window.open(wikiUrl(e.kind === 'obj' ? e.name : e.name), '_blank', 'noopener'); return; }
+            if (ev.target.classList.contains('route-btn')) { ev.stopPropagation(); routeTo(e); return; }
+            goToPlace(e);
+        };
         listEl.appendChild(b);
     }
 }
@@ -703,7 +712,7 @@ function frame() {
     const scene = isArea(viewSpace) ? placedMaps(viewSpace) : [{ map: viewSpace, o: { x: 0, y: 0 } }];
     hovers = [];
     const sprites = cam.zoom >= 6;   // characters, NPCs and objects only when zoomed in enough to see them
-    if (sprites) drawObjects(scene, 'shadow'), drawObjects(scene, 'lower');
+    if (sprites) drawObjects(scene, 'shadow'), drawObjects(scene, 'lower'), objectHovers(scene);
     if (trailMode !== 'off') {   // others first (faint), the followed player's trail on top
         for (const [k, p] of players) if (k !== selected && trailMode === 'all') drawTrail(p, false);
         if (sel) drawTrail(sel, true);
@@ -714,7 +723,10 @@ function frame() {
     for (const [key, p] of players) if (p.space === viewSpace && key !== selected) drawPlayer(p, false, now, sprites, key);
     if (sel && sel.space === viewSpace) drawPlayer(sel, true, now, sprites, selected);
     if (sprites) drawObjects(scene, 'upper');
+    drawDirections();
+    drawRespawns(scene);
     drawDoors(scene);
+    drawSightings();
     drawHighlight();
     const tags = [];
     for (const [key, p] of players) if (p.space === viewSpace) { const t = playerTag(p, key === selected, sprites, key); if (t) tags.push(t); }
@@ -937,7 +949,11 @@ function drawLook(look, tx, ty, flip, who, still) {
     const [sx, sy] = toScreen(tx - 0.5, ty - 1);
     for (const part of look.slice(i + 1).split(',')) {
         if (!part) continue;
-        const im = (n > 1 && img(`${IMG_BASE}animations/${pose}/${part}${n}.png`)) || img(`${IMG_BASE}animations/${pose}/${part}1.png`);
+        const first = `${IMG_BASE}animations/${pose}/${part}1.png`;
+        let im = (n > 1 && img(`${IMG_BASE}animations/${pose}/${part}${n}.png`)) || img(first);
+        // some actions have no picture for every item of gear (or a folder name we don't know): show it standing
+        // instead of leaving the character invisible
+        if (!im && (imgBad(first) || pose === '')) im = img(`${IMG_BASE}animations/stand/${part}${standFrame(who || look, still)}.png`) || img(`${IMG_BASE}animations/stand/${part}1.png`);
         if (im) blit(im, sx, sy, im.naturalWidth * z, im.naturalHeight * z, flip);
     }
 }
@@ -975,7 +991,7 @@ function liveEnts(scene) {
     for (const { map } of scene) {
         const live = liveByMap.get(map); if (!fresh(live)) continue;
         for (const n of live.npcs) out.push({ kind: 'npc', e: n, map });
-        for (const q of live.others) if (!sharing.has(String(q.name).toLowerCase())) out.push({ kind: 'player', e: q, map });
+        for (const q of live.others) if (!sharing.has(String(q.name).toLowerCase()) && !hiddenNames.has(keyFor(q.name).toLowerCase())) out.push({ kind: 'player', e: q, map });
     }
     for (const it of out) {
         const st = ents.get(it.e.k); if (!st) continue;
@@ -1058,11 +1074,13 @@ function openCrowd(hit, x, y) {
 }
 const tagAt = (x, y) => tagHits.find(q => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1);
 function tapAt(x, y) {
+    if (cardOpen) closeCard();
     const hit = tagAt(x, y);
     if (!hit) {
         closeCrowd();
         const door = doorAt(x, y); if (door) return goThrough(door);
-        const h = hoverAt(x, y); if (!h) return;
+        const h = hoverAt(x, y); if (!h) return closeCard();
+        if (h.t.kind === 'npc' || h.t.kind === 'obj') return openCard(h.t, x, y);   // monsters, NPCs, resources: wiki + route
         if (touchTap) showTip(h.t, x, y, 4000);          // phones: a tap shows the card for a few seconds
         if (h.t.kind === 'player') select(h.t.key);      // clicking someone follows them
         return;
@@ -1271,7 +1289,14 @@ function tipHtml(t) {
         const e = t.e, f = e.flags || '';
         const chips = [f.includes('a') ? '<span class="tip-c bad">aggressive</span>' : '', f.includes('c') ? '<span class="tip-c">in combat</span>' : '', f.includes('s') ? '<span class="tip-c gold">shiny</span>' : ''].join('');
         return `<div class="tip-h"><b>${esc(e.label || titleCase(e.name))}</b>${chips}</div>${hpBar(e.hp, e.mhp)}
-            <div class="tip-m">${esc(placeLabel(t.map))} (${Math.floor(e.x)}, ${Math.floor(e.y)})</div>`;
+            <div class="tip-m">${esc(placeLabel(t.map))} (${Math.floor(e.x)}, ${Math.floor(e.y)})</div>${cardOpen ? '' : '<div class="tip-k">click for wiki and route</div>'}`;
+    }
+    if (t.kind === 'obj') {
+        const q = respawnByMap.get(t.map)?.get(t.ob.x + '_' + t.ob.y), L = q && respawnLeft(q);
+        return `<div class="tip-h"><b>${esc(titleCase(prettyObj(t.ob.f)))}</b></div>
+            <div class="tip-m">${esc(placeLabel(t.map))} (${t.ob.x}, ${t.ob.y})</div>
+            ${L ? `<div class="tip-m" style="color:var(--accent)">used up · ${L.frac == null ? 'down for ' + L.text.replace('down ', '') : L.text === 'soon' ? 'back soon' : 'back in ' + L.text.slice(1)}</div>` : ''}
+            ${cardOpen ? '' : '<div class="tip-k">click for wiki and route</div>'}`;
     }
     if (t.kind === 'door') return `<div class="tip-h"><b>→ ${esc(destName(t.l.b))}</b></div><div class="tip-k">a way through, found by players · click to go there</div>`;
     return '';
@@ -1284,8 +1309,9 @@ function placeTip(x, y) {
     tipEl.style.left = Math.max(8, left) + 'px'; tipEl.style.top = Math.max(8, top) + 'px';
 }
 function showTip(t, x, y, ms) { tipPinned = Date.now() + ms; tipPinnedTarget = t; tipPinnedXY = [x, y]; tipKey = ''; }
-const tipId = t => t.kind === 'player' ? 'p' + t.key : t.kind === 'door' ? 'd' + t.l.a + t.l.b + t.l.fx + t.l.fy : (t.e && t.e.k) || '';
+const tipId = t => t.kind === 'player' ? 'p' + t.key : t.kind === 'door' ? 'd' + t.l.a + t.l.b + t.l.fx + t.l.fy : t.kind === 'obj' ? 'o' + t.map + t.ob.x + '_' + t.ob.y : (t.e && t.e.k) || '';
 function updateTip() {
+    if (cardOpen) return;
     let t = null, x = mouse.x, y = mouse.y;
     if (Date.now() < tipPinned) { t = tipPinnedTarget; [x, y] = tipPinnedXY; }
     else if (mouse.in && !drag && !pinch && crowd.hidden) {
@@ -1341,7 +1367,7 @@ function alertNow(title, body, key, quiet) {
     const el = document.createElement('div');
     el.className = 'toast' + (quiet ? ' quiet' : '');
     el.innerHTML = `${esc(title)}<small>${esc(body)}</small>`;
-    el.onclick = () => { if (key && players.has(key)) select(key); el.remove(); };
+    el.onclick = () => { if (typeof key === 'function') key(); else if (key && players.has(key)) select(key); el.remove(); };
     toastsEl.prepend(el);
     while (toastsEl.children.length > 4) toastsEl.lastChild.remove();
     setTimeout(() => el.remove(), quiet ? 6000 : 12000);
@@ -1349,7 +1375,7 @@ function alertNow(title, body, key, quiet) {
     if (document.hidden) {
         unseen++; document.title = `(${unseen}) ${baseTitle}`;
         if (AL.desktop && !quiet && 'Notification' in window && Notification.permission === 'granted') {
-            try { const n = new Notification(title, { body, tag: 'flatmmo-' + title }); n.onclick = () => { window.focus(); if (key && players.has(key)) select(key); n.close(); }; } catch (e) { /* some phones only allow this from a service worker */ }
+            try { const n = new Notification(title, { body, tag: 'flatmmo-' + title }); n.onclick = () => { window.focus(); if (typeof key === 'function') key(); else if (key && players.has(key)) select(key); n.close(); }; } catch (e) { /* some phones only allow this from a service worker */ }
         }
     }
 }
@@ -1387,7 +1413,7 @@ function checkAlerts() {
 setInterval(checkAlerts, 1000);
 // --- the panel
 const alertsEl = $('alerts'), alertsBtn = $('alertsBtn');
-alertsBtn.onclick = () => { alertsEl.hidden = !alertsEl.hidden; if (!alertsEl.hidden) renderAlerts(); };
+alertsBtn.onclick = () => { alertsEl.hidden = !alertsEl.hidden; if (!alertsEl.hidden) { $('sightPanel').hidden = true; renderAlerts(); } };
 $('alertsClose').onclick = () => { alertsEl.hidden = true; };
 function chip(text, on, remove) {
     const c = document.createElement('span'); c.className = 'chip' + (on ? ' on' : '');
@@ -1405,6 +1431,7 @@ function renderAlerts() {
     if (!AL.friends.length) fl.innerHTML = '<span class="none">No friends yet.</span>';
     for (const w of AL.places) pl.appendChild(chip(titleCase(w), false, () => { AL.places = AL.places.filter(q => q !== w); saveAL(); }));
     if (!AL.places.length) pl.innerHTML = '<span class="none">No places watched.</span>';
+    $('alShiny').checked = !!AL.shiny; $('alBoss').checked = !!AL.boss;
     $('alOffline').checked = AL.offline; $('alSound').checked = AL.sound; $('alDesktop').checked = AL.desktop && 'Notification' in window && Notification.permission === 'granted';
     $('alNames').innerHTML = [...players.values()].map(p => `<option value="${esc(p.data.name)}">`).join('');
     const names = new Set([...areaByMap.values()].map(a => a.replace(/^Town:\s*/i, '')));
@@ -1420,6 +1447,8 @@ $('alPlaceForm').onsubmit = e => {
     $('alPlaceIn').value = '';
 };
 $('alOffline').onchange = e => { AL.offline = e.target.checked; saveAL(); };
+$('alShiny').onchange = e => { AL.shiny = e.target.checked; saveAL(); };
+$('alBoss').onchange = e => { AL.boss = e.target.checked; saveAL(); };
 $('alSound').onchange = e => { AL.sound = e.target.checked; saveAL(); if (AL.sound) beep(); };
 $('alDesktop').onchange = async e => {
     if (!e.target.checked) { AL.desktop = false; return saveAL(); }
@@ -1429,6 +1458,332 @@ $('alDesktop').onchange = async e => {
     if (!AL.desktop) alertNow('Notifications blocked', 'Allow them for this site in your browser settings to use this.', null, true);
     saveAL();
 };
+
+
+// ---------- Sightings ----------
+// world/sightings/<map_npc id> = { t, map, x, y, name, label, shiny, boss, hp, mhp, by }: shiny NPCs and bosses players'
+// scripts saw (each NPC at most once a minute; the same NPC keeps the same entry). Shown for 2 hours, marked on the
+// map for 10 minutes, and can raise alerts.
+const SIGHT_KEEP_MS = 2 * 3600e3, SIGHT_FRESH_MS = 10 * 60e3;
+let sightings = new Map(), sightSeen = null;
+const sightName = s => s.label || titleCase(s.name);
+function setSightings(val) {
+    const next = new Map();
+    for (const [id, v] of Object.entries(val || {})) {
+        if (!v || typeof v.map !== 'string') continue;
+        next.set(id, { id, map: v.map, x: +v.x || 0, y: +v.y || 0, name: String(v.name || 'npc'), label: String(v.label || ''), shiny: !!v.shiny, boss: !!v.boss,
+            hp: +v.hp || 0, mhp: +v.mhp || 0, by: String(v.by || ''), t: (v.t || 0) - serverOffset });
+    }
+    // alerts for ones that are new (or came back after a long gap) since the last update
+    if (sightSeen) for (const s of next.values()) {
+        const old = sightSeen.get(s.id);
+        if (old && s.t - old < SIGHT_FRESH_MS) continue;
+        if (Date.now() - s.t > 5 * 60e3) continue;
+        if ((s.shiny && AL.shiny) || (s.boss && AL.boss))
+            alertNow(`${s.boss ? '☠' : '✦'} ${s.shiny ? 'Shiny ' : ''}${sightName(s)} spotted`, `${placeLabel(s.map)} (${s.x}, ${s.y}) · seen by ${s.by}`, () => goToSighting(s));
+    }
+    sightSeen = new Map([...(sightSeen || []), ...[...next.values()].map(s => [s.id, s.t])]);
+    sightings = next;
+    renderSightings();
+}
+function goToSighting(s) {
+    goToPlace({ kind: 'npc', name: sightName(s), map: s.map, pts: [{ x: s.x, y: s.y, npc: true }] });
+}
+const sightBtn = $('sightBtn'), sightPanel = $('sightPanel');
+sightBtn.onclick = () => { sightPanel.hidden = !sightPanel.hidden; if (!sightPanel.hidden) { $('alerts').hidden = true; renderSightings(); } };
+$('sightClose').onclick = () => { sightPanel.hidden = true; };
+function renderSightings() {
+    const now = Date.now(), list = [...sightings.values()].filter(s => now - s.t < SIGHT_KEEP_MS).sort((a, b) => b.t - a.t);
+    const fresh = list.filter(s => now - s.t < SIGHT_FRESH_MS).length;
+    sightBtn.textContent = fresh ? `sightings · ${fresh}` : 'sightings';
+    sightBtn.classList.toggle('on', fresh > 0);
+    if (sightPanel.hidden) return;
+    const el = $('sightList'); el.innerHTML = '';
+    if (!list.length) { el.innerHTML = '<div class="al-k">Nothing seen in the last 2 hours.</div>'; return; }
+    for (const s of list.slice(0, 60)) {
+        const b = document.createElement('button'); b.type = 'button';
+        b.className = 'sight' + (now - s.t > SIGHT_FRESH_MS ? ' old' : '');
+        b.innerHTML = `<b>${esc(sightName(s))}</b>${s.shiny ? '<span class="tag shiny">shiny</span>' : ''}${s.boss ? '<span class="tag boss">boss</span>' : ''}
+            <small>${esc(placeLabel(s.map))} (${s.x}, ${s.y}) · ${ago(now - s.t)}</small><small>seen by ${esc(s.by)}${s.mhp ? ` · hp ${s.hp}/${s.mhp}` : ''} · <span class="wl" role="link">wiki ↗</span></small>`;
+        b.onclick = ev => { if (ev.target.classList.contains('wl')) { window.open(wikiUrl(s.name), '_blank', 'noopener'); return; } goToSighting(s); };
+        el.appendChild(b);
+    }
+}
+setInterval(renderSightings, 5000);
+function drawSightings() {
+    const now = Date.now(), k = (now % 1500) / 1500;
+    for (const s of sightings.values()) {
+        if (now - s.t > SIGHT_FRESH_MS || spaceOf(s.map) !== viewSpace) continue;
+        const p = toSpace(s.map, s.x + .5, s.y + .5);
+        if (!inView(p.x - 2, p.y - 2, 4, 4)) continue;
+        const [x, y] = toScreen(p.x, p.y), col = s.boss ? '#FF7B7B' : ACCENT, r = Math.max(6, Math.min(14, cam.zoom * .25));
+        ctx.strokeStyle = col; ctx.lineWidth = 2;
+        ctx.globalAlpha = 1 - k; ctx.beginPath(); ctx.arc(x, y, r + k * 22, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
+        ctx.fillStyle = col; ctx.beginPath();   // a little star
+        for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * .45 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+        ctx.closePath(); ctx.fill();
+        if (cam.zoom >= 10) {
+            ctx.font = SUB_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+            const t = (s.shiny ? 'shiny ' : '') + sightName(s), w = ctx.measureText(t).width + 10;
+            ctx.fillStyle = 'rgba(14,16,19,.85)'; roundRect(x - w / 2, y - r - 22, w, 16, 5); ctx.fill();
+            ctx.fillStyle = col; ctx.fillText(t, x, y - r - 8);
+        }
+    }
+}
+
+
+// ---------- Route finder ----------
+// Directions from the followed player (or the middle of the screen) to a place. Maps link up three ways:
+//  - walking: two maps side by side in the same view (crossing at a spot players walked, if known),
+//  - doors players have taught the map (see Doors),
+//  - rough links where no door is known yet: a room or cave to the map it belongs to, a lower layer to the one above,
+//    a named area to the nearest surface map. These are shown as "find the way in/out".
+const DIRS = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'];
+const dirWord = (dx, dy) => DIRS[((Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) % 8) + 8) % 8];
+function routeGraph(extra) {
+    const all = new Set([...gridMaps, ...knownUnder, ...zones.flatMap(z => z.maps), ...extra]);
+    for (const l of doorLinks) { all.add(l.a); all.add(l.b); }
+    for (const p of players.values()) all.add(p.data.map);
+    const adj = new Map(); for (const m of all) adj.set(m, []);
+    const add = (a, b, e) => { if (!adj.has(a)) adj.set(a, []); adj.get(a).push({ to: b, ...e }); };
+    // walking between neighbours in the same view
+    const spaces = [...regions.map(r => r.id), ...layersKnown().map(L => 'U:' + L), ...zones.map(z => z.id)];
+    for (const sp of spaces) {
+        const placed = placedMaps(sp).filter(q => q.o);
+        const at = new Map(placed.map(q => [q.o.x + ',' + q.o.y, q]));
+        for (const q of placed) for (const [dx, dy] of [[WORLD.mapW, 0], [-WORLD.mapW, 0], [0, WORLD.mapH], [0, -WORLD.mapH]]) {
+            const n = at.get((q.o.x + dx) + ',' + (q.o.y + dy)); if (!n) continue;
+            const known = doorLinks.find(l => l.edge && l.a === q.map && l.b === n.map);
+            add(q.map, n.map, { kind: 'walk', cost: 1, side: [Math.sign(dx), Math.sign(dy)], via: known && [known.fx, known.fy, known.tx, known.ty] });
+        }
+    }
+    // doors
+    for (const l of doorLinks) if (!l.edge) add(l.a, l.b, { kind: 'door', cost: 1, via: [l.fx, l.fy, l.tx, l.ty] });
+    // rough links (both ways) where no door between the two is known
+    const hasDoor = (a, b) => doorLinks.some(l => !l.edge && ((l.a === a && l.b === b) || (l.a === b && l.b === a)));
+    const rough = (a, b) => { if (!a || !b || a === b || hasDoor(a, b)) return; add(a, b, { kind: 'rough', cost: 4 }); add(b, a, { kind: 'rough', cost: 4 }); };
+    for (const m of all) {
+        const P = parentMap(m); if (!P) continue;
+        const L = layerOf(m);
+        if (L) {
+            const n = parseInt(L, 10) || 1;
+            const up = n > 1 && [...all].find(q => q !== m && parentMap(q) === P && parseInt(layerOf(q), 10) === n - 1 && String(layerOf(q)).replace(/^\d+/, '') === String(L).replace(/^\d+/, ''));
+            rough(m, up || P);
+        } else if (ROOM_RE.test(suffixOf(m))) rough(m, P);
+        else if (isZoneMap(m)) { const z = zones.find(q => q.maps.includes(m)); if (z && z.maps[0] === m) rough(m, P); }
+    }
+    return adj;
+}
+function findRoute(start, targets) {
+    const adj = routeGraph([start, ...targets]), goal = new Set(targets);
+    const dist = new Map([[start, 0]]), prev = new Map(), done = new Set();
+    while (true) {
+        let cur = null, best = Infinity;
+        for (const [m, d] of dist) if (!done.has(m) && d < best) { best = d; cur = m; }
+        if (cur === null) return null;
+        if (goal.has(cur)) { const path = []; for (let m = cur; prev.has(m); m = prev.get(m).from) path.unshift(prev.get(m)); return { end: cur, path }; }
+        done.add(cur);
+        for (const e of adj.get(cur) || []) {
+            const d = best + e.cost;
+            if (d < (dist.get(e.to) ?? Infinity)) { dist.set(e.to, d); prev.set(e.to, { from: cur, ...e }); }
+        }
+        if (done.size > 3000) return null;
+    }
+}
+let route = null;   // { target, fromKey, fromMap, legs: [{ space, pts }], steps: [{ text, rough }] }
+function routeStart() {
+    const sel = selected && players.get(selected);
+    if (sel && isOnline(sel.data)) return { map: sel.data.map, x: sel.data.tx ?? Math.floor(sel.data.x), y: sel.data.ty ?? Math.floor(sel.data.y), who: sel.data.name, key: selected };
+    const scene = isArea(viewSpace) ? placedMaps(viewSpace) : [{ map: viewSpace, o: { x: 0, y: 0 } }];
+    const q = scene.find(({ o }) => o && cam.x >= o.x && cam.x < o.x + WORLD.mapW && cam.y >= o.y && cam.y < o.y + WORLD.mapH) || scene[0];
+    if (!q) return null;
+    return { map: q.map, x: Math.floor(cam.x - (q.o ? q.o.x : 0)), y: Math.floor(cam.y - (q.o ? q.o.y : 0)), who: null };
+}
+function routeTo(e) {
+    const st = routeStart();
+    if (!st) return;
+    const maps = e.kind === 'space' ? placedMaps(e.space).map(q => q.map) : e.kind === 'area' ? e.maps : [e.map];
+    const r = findRoute(st.map, maps);
+    const name = e.name;
+    if (!r) { route = { target: e, fromKey: st.key, fromMap: st.map, legs: [], steps: [], none: true, name, start: st }; return showRoute(); }
+    const endMap = r.end;
+    const pts = e.pts && e.map === endMap ? e.pts : null;
+    const end = pts ? { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length } : { x: WORLD.mapW / 2, y: WORLD.mapH / 2 };
+    // turn the map-to-map path into lines per view, and into readable steps
+    const legs = [], steps = [];
+    let leg = { space: spaceOf(st.map), pts: [toSpace(st.map, st.x + .5, st.y + .5)] };
+    let cur = { map: st.map, x: st.x, y: st.y }, walk = null;
+    const flushWalk = () => {
+        if (!walk) return;
+        const a = toSpace(walk.from, WORLD.mapW / 2, WORLD.mapH / 2), b = toSpace(walk.to, WORLD.mapW / 2, WORLD.mapH / 2);
+        steps.push({ text: `Walk ${dirWord(b.x - a.x, b.y - a.y)}${walk.n > 1 ? ` through ${walk.n} maps` : ''} to <b>${esc(placeLabel(walk.to))}</b>` });
+        walk = null;
+    };
+    for (const e2 of r.path) {
+        if (e2.kind === 'walk') {
+            const W1 = WORLD.mapW - 1, H1 = WORLD.mapH - 1, [sx, sy] = e2.side;
+            let ax, ay, bx, by;
+            if (e2.via) [ax, ay, bx, by] = e2.via;
+            else if (sx) { ay = by = Math.max(0, Math.min(H1, Math.round(cur.y))); ax = sx > 0 ? W1 : 0; bx = sx > 0 ? 0 : W1; }
+            else { ax = bx = Math.max(0, Math.min(W1, Math.round(cur.x))); ay = sy > 0 ? H1 : 0; by = sy > 0 ? 0 : H1; }
+            leg.pts.push(toSpace(e2.from, ax + .5, ay + .5), toSpace(e2.to, bx + .5, by + .5));
+            cur = { map: e2.to, x: bx, y: by };
+            if (walk) { walk.to = e2.to; walk.n++; } else walk = { from: e2.from, to: e2.to, n: 1 };
+            continue;
+        }
+        flushWalk();
+        if (e2.kind === 'door') {
+            const [fx, fy, tx, ty] = e2.via;
+            leg.pts.push(toSpace(e2.from, fx + .5, fy + .5));
+            steps.push({ text: `Take the way at <small>(${fx}, ${fy})</small> into <b>${esc(destName(e2.to))}</b>` });
+            legs.push(leg); leg = { space: spaceOf(e2.to), pts: [toSpace(e2.to, tx + .5, ty + .5)] };
+            cur = { map: e2.to, x: tx, y: ty };
+        } else {
+            const down = !!layerOf(e2.to) && !layerOf(e2.from) || (parseInt(layerOf(e2.to), 10) || 0) > (parseInt(layerOf(e2.from), 10) || 0);
+            const into = ROOM_RE.test(suffixOf(e2.to)), out = ROOM_RE.test(suffixOf(e2.from));
+            const how = into ? 'Find the way into' : out ? 'Find the way out to' : down ? 'Find the way down to' : layerOf(e2.from) ? 'Find the way up to' : 'Find the way to';
+            steps.push({ text: `${how} <b>${esc(destName(e2.to))}</b> <small>(entrance not mapped yet)</small>`, rough: true });
+            legs.push(leg); leg = { space: spaceOf(e2.to), pts: [toSpace(e2.to, WORLD.mapW / 2, WORLD.mapH / 2)] };
+            cur = { map: e2.to, x: WORLD.mapW / 2, y: WORLD.mapH / 2 };
+        }
+    }
+    flushWalk();
+    leg.pts.push(toSpace(endMap, end.x + .5, end.y + .5)); legs.push(leg);
+    steps.push({ text: pts ? `Arrive at <b>${esc(name)}</b> <small>(${Math.round(end.x)}, ${Math.round(end.y)})</small>` : `Arrive in <b>${esc(name)}</b>` });
+    route = { target: e, fromKey: st.key, fromMap: st.map, legs, steps, name, start: st, endMap };
+    showRoute();
+}
+function showRoute() {
+    const el = $('routePanel');
+    if (!route) { el.hidden = true; return; }
+    $('routeTitle').textContent = 'Route to ' + route.name;
+    const at = placeLabel(route.start.map), where = at.startsWith('near ') ? at : 'in ' + at;
+    $('routeFrom').textContent = route.start.who ? `from ${route.start.who}, ${where}` : `from the middle of the screen, ${where}`;
+    $('routeSteps').innerHTML = route.none ? '' : route.steps.map(s => `<li class="${s.rough ? 'rough' : ''}">${s.text}</li>`).join('');
+    $('routeNote').textContent = route.none ? "No known way there yet. As players walk through more doors, more of the map gets connected."
+        : route.steps.some(s => s.rough) ? 'Some entrances are not mapped yet, so parts of this are rough.' : route.fromKey ? 'Updates as they move.' : '';
+    el.hidden = false;
+}
+$('routeClose').onclick = () => { route = null; showRoute(); };
+setInterval(() => {   // following someone: redo the route when they change map, and say when they get there
+    if (!route || !route.fromKey) return;
+    const p = players.get(route.fromKey); if (!p || p.data.map === route.fromMap) return;
+    if (p.data.map === route.endMap) { route.steps = [{ text: `<b>${esc(p.data.name)}</b> has arrived.` }]; route.legs = []; route.fromMap = p.data.map; showRoute(); return; }
+    const sel = selected; selected = route.fromKey; routeTo(route.target); selected = sel;
+}, 2000);
+function drawDirections() {
+    if (!route) return;
+    for (const leg of route.legs) {
+        if (leg.space !== viewSpace || leg.pts.length < 2) continue;
+        const sp = leg.pts.map(p => toScreen(p.x, p.y));
+        ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(14,16,19,.7)'; ctx.lineWidth = 7; ctx.setLineDash([]);
+        ctx.beginPath(); sp.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+        ctx.strokeStyle = ACCENT; ctx.lineWidth = 3.5; ctx.setLineDash([10, 8]); ctx.lineDashOffset = -(performance.now() / 40) % 18;
+        ctx.beginPath(); sp.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+        ctx.setLineDash([]);
+        const [ex, ey] = sp[sp.length - 1];
+        if (leg === route.legs[route.legs.length - 1]) { ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(ex, ey, 7, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#0E1013'; ctx.lineWidth = 2; ctx.stroke(); }
+    }
+}
+
+
+// ---------- Respawn timers ----------
+// world/respawn/<map>/<x_y> = { f: resource, t: when it was used up }: rocks, trees, plants and spots players saw go.
+// world/respawnTimes/<resource>/<browser> = that browser's typical time for it to come back. The middle of those is the guess.
+const respawnByMap = new Map();   // map -> Map("x_y" -> { f, t })
+let respawnTime = new Map();      // resource -> ms
+function setRespawn(map, v) {
+    const m = new Map();
+    for (const [pos, q] of Object.entries(v || {})) if (q && q.f && Date.now() - ((q.t || 0) - serverOffset) < 2 * 3600e3) m.set(pos, { f: String(q.f), t: (q.t || 0) - serverOffset });
+    if (m.size) respawnByMap.set(map, m); else respawnByMap.delete(map);
+}
+function setRespawnTimes(v) {
+    const next = new Map();
+    for (const [f, byUid] of Object.entries(v || {})) {
+        const list = Object.values(byUid || {}).map(Number).filter(n => n >= 1000).sort((p, q) => p - q);
+        if (list.length) next.set(f, list[Math.floor(list.length / 2)]);
+    }
+    respawnTime = next;
+}
+const fmtSecs = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + 's' : s < 3600 ? Math.round(s / 60) + 'm' : Math.round(s / 360) / 10 + 'h'; };
+function respawnLeft(q) {   // { text, frac } for one used-up spot
+    const est = respawnTime.get(q.f), gone = Date.now() - q.t;
+    if (!est) return { text: 'down ' + fmtSecs(gone), frac: null };
+    const left = est - gone;
+    return left > 0 ? { text: '~' + fmtSecs(left), frac: Math.min(1, gone / est) } : { text: 'soon', frac: 1 };
+}
+function respawnNote(e) {
+    const m = respawnByMap.get(e.map); if (!m) return '';
+    const down = e.pts.map(p => m.get(p.x + '_' + p.y)).filter(Boolean);
+    if (!down.length) return '';
+    const soonest = down.map(respawnLeft).sort((p, q) => (q.frac ?? 0) - (p.frac ?? 0))[0];
+    return `${down.length} down${soonest.frac != null ? `, back ${soonest.text === 'soon' ? 'soon' : 'in ' + soonest.text}` : ''}`;
+}
+function drawRespawns(scene) {
+    if (cam.zoom < 10 || !respawnByMap.size) return;
+    for (const { map, o } of scene) {
+        const m = respawnByMap.get(map); if (!m || !o) continue;
+        for (const [pos, q] of m) {
+            const [px, py] = pos.split('_').map(Number);
+            let w = 1, h = 1;
+            const im = img(`${IMG_BASE}objects/${q.f}1_lower.png`);
+            if (im && im.naturalWidth) { w = im.naturalWidth / PX_PER_TILE; h = im.naturalHeight / PX_PER_TILE; }
+            const cx = o.x + px + w / 2, cy = o.y + py + h / 2;
+            if (!inView(cx - 2, cy - 2, 4, 4)) continue;
+            const [x, y] = toScreen(cx, cy), r = Math.max(9, Math.min(16, cam.zoom * .3)), L = respawnLeft(q);
+            ctx.fillStyle = 'rgba(14,16,19,.8)'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = 'rgba(255,255,255,.12)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, r - 2, 0, Math.PI * 2); ctx.stroke();
+            if (L.frac != null) { ctx.strokeStyle = 'var(--good)'; ctx.strokeStyle = '#7CD992'; ctx.beginPath(); ctx.arc(x, y, r - 2, -Math.PI / 2, -Math.PI / 2 + L.frac * Math.PI * 2); ctx.stroke(); }
+            ctx.fillStyle = '#ECE9E4'; ctx.font = `600 ${Math.max(8, Math.min(11, r * .7))}px 'JetBrains Mono', monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(L.text.replace('down ', ''), x, y + 0.5);
+        }
+    }
+}
+
+
+// ---------- Wiki links ----------
+// flatmmo.wiki page names don't always match the game's internal names, so links use the wiki's search: it goes
+// straight to the page when one matches, and shows search results otherwise.
+const wikiUrl = name => `https://flatmmo.wiki/index.php?title=Special:Search&go=Go&search=${encodeURIComponent(titleCase(String(name).replace(/_/g, ' ')))}`;
+// resources and other useful objects can be pointed at / clicked (fences, flowers and the like can't)
+function objectHovers(scene) {
+    if (cam.zoom < 10) return;
+    for (const { map, o } of scene) {
+        const objs = objectsByMap.get(map); if (!objs || !o) continue;
+        if (!inView(o.x - 4, o.y - 4, WORLD.mapW + 8, WORLD.mapH + 8)) continue;
+        for (const ob of objs) {
+            if (SKIP_OBJ.test(ob.f) || !tagsFor(ob.f)) continue;
+            const im = img(`${IMG_BASE}objects/${ob.f}1_lower.png`) || img(`${IMG_BASE}objects/${ob.f}1_upper.png`);
+            const w = im ? im.naturalWidth / PX_PER_TILE : 1, h = im ? im.naturalHeight / PX_PER_TILE : 1;
+            hoverBox(o.x + ob.x, o.y + ob.y, w, h, { kind: 'obj', ob, map });
+        }
+    }
+}
+// A clickable card for NPCs and objects: same info as the hover card, plus "wiki" and "route here".
+let cardOpen = null;
+function openCard(t, x, y) {
+    cardOpen = t;
+    const name = t.kind === 'npc' ? (t.e.name) : prettyObj(t.ob.f);
+    const target = t.kind === 'npc' ? { kind: 'npc', name: t.e.label || titleCase(t.e.name), map: t.map, pts: [{ x: Math.floor(t.e.x), y: Math.floor(t.e.y), npc: true }] }
+        : { kind: 'obj', name: titleCase(prettyObj(t.ob.f)), map: t.map, pts: [{ x: t.ob.x, y: t.ob.y, f: t.ob.f }] };
+    tipEl.innerHTML = tipHtml(t) + `<div class="tip-a"><a href="${wikiUrl(name)}" target="_blank" rel="noopener">wiki ↗</a><button type="button" data-r>route here</button></div>`;
+    tipEl.classList.add('card'); tipEl.hidden = false; placeTip(x, y);
+    tipEl.querySelector('[data-r]').onclick = () => { routeTo(target); closeCard(); };
+}
+function closeCard() { if (!cardOpen) return; cardOpen = null; tipEl.classList.remove('card'); tipEl.hidden = true; tipKey = ''; }
+addEventListener('keydown', e => { if (e.key === 'Escape') closeCard(); });
+
+
+// ---------- Install as an app ----------
+// manifest.webmanifest + sw.js let phones and Chrome add the map to the home screen, opening full-screen like an app.
+// Where the browser allows it, an "install app" button appears; elsewhere use the browser's own menu
+// (iPhone: Share → Add to Home Screen).
+if ('serviceWorker' in navigator && !DEMO && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+let installPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; $('installApp').hidden = false; });
+addEventListener('appinstalled', () => { installPrompt = null; $('installApp').hidden = true; });
+$('installApp').onclick = async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; $('installApp').hidden = true; };
 
 // ---------- Controls ----------
 function setZoom(z, cx = W / 2, cy = H / 2) {   // zoom around a screen point
@@ -1550,7 +1905,10 @@ async function startFirebase() {
     fb = { db, ...d };
 
     d.onValue(d.ref(db, '.info/serverTimeOffset'), s => { serverOffset = s.val() || 0; });
-    d.onValue(d.ref(db, '.info/connected'), s => { errorText = s.val() ? null : (players.size ? 'Reconnecting…' : null); });
+    d.onValue(d.ref(db, '.info/connected'), s => {
+        connected = !!s.val(); if (connected) everConnected = true;
+        if (mode === 'live') errorText = connected ? null : (players.size ? 'Reconnecting…' : null);
+    });
 
     const recent = d.query(d.ref(db, 'players'), d.orderByChild('t'), d.startAt(Date.now() - HIDE_MIN * 60000));
     const onErr = e => { errorText = "Can't read the map data: " + e.message; };
@@ -1565,8 +1923,91 @@ async function startFirebase() {
     d.onValue(d.ref(db, 'world/maps'), s => { for (const [k, v] of Object.entries(s.val() || {})) learnMap(k, v && v.area); });
     // doors and map joins players have walked through (only small: a few numbers per door)
     d.onValue(d.ref(db, 'world/links'), s => setLinks(s.val()));
+    d.onValue(d.ref(db, 'world/respawnTimes'), s => setRespawnTimes(s.val()));
+    d.onValue(d.ref(db, 'hidden'), s => { hiddenNames = new Set(Object.keys(s.val() || {}).map(k => k.toLowerCase())); for (const k of [...players.keys()]) if (hiddenNames.has(k.toLowerCase())) players.delete(k); });
+    d.onValue(d.query(d.ref(db, 'world/sightings'), d.orderByChild('t'), d.startAt(Date.now() - SIGHT_KEEP_MS)), s => setSightings(s.val()));
     setInterval(syncSubs, 500);
     if (showHeat) startHeat();
+    startSaver();
+}
+
+// ---------- Connection saver ----------
+// Firebase's free plan allows only 100 open connections at once (each open map tab is one; the game script isn't, it
+// sends short one-off requests). So a tab only keeps its live connection while someone is looking at it:
+//  - in the background for 30 s, or untouched for an hour: it drops the connection and just checks every 20 s
+//    (enough for alerts), and reconnects the moment you come back;
+//  - if it can't connect at all (the 100 are taken), it checks every 4 s instead and tries to get a live spot again
+//    every 2 minutes.
+let mode = 'live', connected = false, everConnected = false, lastInput = Date.now(), hiddenSince = 0, pollTimer = null, busySince = 0;
+const HIDDEN_MS = 30000, IDLE_MS = 60 * 60000, BUSY_RETRY_MS = 120000;
+function restUrl(path, params = {}) {
+    const u = new URL(FB.databaseURL);
+    u.pathname = (u.pathname.replace(/\/$/, '') + '/' + path + '.json').replace(/\/\//g, '/');
+    for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+    return u.toString();
+}
+const getJson = async (path, params) => { const r = await fetch(restUrl(path, params)); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+function setMode(m) {
+    if (m === mode) return;
+    const was = mode; mode = m;
+    if (m === 'live') {
+        fb.goOnline(fb.db); clearTimeout(pollTimer); pollTimer = null;
+        errorText = null;
+    } else {
+        if (was === 'live') fb.goOffline(fb.db);
+        errorText = m === 'busy' ? 'The map is very busy right now, so it updates every few seconds for you.'
+            : m === 'idle' ? 'Paused to save space for others. Tap anywhere to carry on.' : null;
+        if (!pollTimer) poll();
+    }
+}
+let pollMeta = false;
+async function poll() {
+    pollTimer = null;
+    if (mode === 'live') return;
+    try {
+        if (!pollMeta) {   // never got these over the live connection: fetch them once
+            pollMeta = true;
+            const [looks, maps, links, rt] = await Promise.all([getJson('looks'), getJson('world/maps'), getJson('world/links'), getJson('world/respawnTimes')]);
+            setRespawnTimes(rt);
+            if (!lookByName.size) for (const [k, v] of Object.entries(looks || {})) lookByName.set(k, String(v));
+            for (const [k, v] of Object.entries(maps || {})) learnMap(k, v && v.area);
+            if (!doorLinks.length) setLinks(links);
+        }
+        setSightings(await getJson('world/sightings', { orderBy: '"t"', startAt: String(Date.now() - SIGHT_KEEP_MS) }));
+        const v = await getJson('players', { orderBy: '"t"', startAt: String(Date.now() - HIDE_MIN * 60000) });
+        const keep = new Set(Object.keys(v || {}));
+        for (const [k, d] of Object.entries(v || {})) upsert(k, fromFb(d));
+        for (const k of [...players.keys()]) if (!keep.has(k)) players.delete(k);
+        if (!document.hidden) for (const map of mapsOnScreen().slice(0, 9)) {   // someone's looking: also NPCs and objects on screen
+            const key = keyFor(map);
+            const live = await getJson(`world/live/${key}`); if (live) parseLive(map, live); else liveByMap.delete(map);
+            if (!objectsByMap.has(map)) { const pr = await getJson(`world/props/${key}`); if (pr) objectsByMap.set(map, parseObjects(pr)); }
+            setRespawn(map, await getJson(`world/respawn/${key}`));
+        }
+    } catch (e) { /* try again next round */ }
+    if (mode === 'busy' && Date.now() - busySince > BUSY_RETRY_MS) { busySince = Date.now(); everConnected = false; setMode('live'); setTimeout(checkBusy, 12000); return; }
+    if (mode !== 'live') pollTimer = setTimeout(poll, document.hidden ? 20000 : mode === 'busy' ? 4000 : 20000);
+}
+function checkBusy() {   // still no live connection after a while (and the internet is up): the 100 spots are probably taken
+    if (mode === 'live' && !connected && navigator.onLine !== false) { busySince = busySince || Date.now(); setMode('busy'); }
+}
+function startSaver() {
+    setTimeout(checkBusy, 12000);
+    const wake = () => {
+        lastInput = Date.now();
+        if (mode === 'idle' || (mode === 'hidden' && !document.hidden)) setMode('live');
+    };
+    for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(ev, wake, { passive: true });
+    addEventListener('pointermove', () => { lastInput = Date.now(); }, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) hiddenSince = Date.now();
+        else { hiddenSince = 0; if (mode === 'hidden') setMode('live'); }
+    });
+    setInterval(() => {
+        if (mode !== 'live') return;
+        if (document.hidden && hiddenSince && Date.now() - hiddenSince > HIDDEN_MS) setMode('hidden');
+        else if (!document.hidden && Date.now() - lastInput > IDLE_MS) setMode('idle');
+    }, 5000);
 }
 
 // ---------- Fetch only what's on screen ----------
@@ -1585,23 +2026,24 @@ function syncSubs() {
     const now = Date.now();
     for (const map of mapsOnScreen()) {
         const key = keyFor(map);
-        for (const kind of ['live', 'props']) {
+        for (const kind of ['live', 'props', 'respawn']) {
             const id = kind + '|' + map;
             const sub = subs.get(id);
             if (sub) { sub.last = now; continue; }
             const off = fb.onValue(fb.ref(fb.db, `world/${kind}/${key}`), snap => {
                 const v = snap.val();
                 if (kind === 'live') { if (v) parseLive(map, v); else liveByMap.delete(map); }
+                else if (kind === 'respawn') setRespawn(map, v);
                 else if (v) objectsByMap.set(map, parseObjects(v));
             });
             subs.set(id, { off, last: now });
         }
     }
     for (const [id, sub] of subs) {
-        const live = id.startsWith('live|');
+        const live = !id.startsWith('props|');
         if (now - sub.last > (live ? LIVE_LINGER_MS : PROPS_LINGER_MS)) {
             sub.off(); subs.delete(id);
-            if (live) liveByMap.delete(id.slice(5));   // objects stay cached; they rarely change
+            if (id.startsWith('live|')) liveByMap.delete(id.slice(5));   // objects stay cached; they rarely change
         }
     }
 }

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Live map · admin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0E1013;--panel:#171A1F;--line:#2A2E35;--text:#ECE9E4;--muted:#8B8F98;--accent:#E8A33D;--good:#7CD992;--bad:#FF7B7B}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 Inter,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:28px 18px 60px}
+a{color:var(--accent)}
+h1{font:700 22px/1.2 'JetBrains Mono',monospace;margin:6px 0 4px}
+.sub{color:var(--muted);margin:0 0 20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:0 0 16px}
+.card h2{font:600 15px/1.2 Inter,sans-serif;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+.card h2 .n{font:500 12px/1 'JetBrains Mono',monospace;color:var(--muted)}
+.id{font:500 13px/1.4 'JetBrains Mono',monospace;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;word-break:break-all}
+.ok{color:var(--good)} .no{color:var(--bad)} .muted{color:var(--muted)}
+ol{margin:8px 0 0;padding-left:20px} li{margin:4px 0}
+code{font:500 12.5px 'JetBrains Mono',monospace;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+button{font:500 12px/1 'JetBrains Mono',monospace;color:var(--text);background:none;border:1px solid var(--line);border-radius:999px;padding:6px 11px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--accent);color:var(--accent)}
+button.danger:hover{border-color:var(--bad);color:var(--bad)}
+button.on{border-color:var(--bad);color:var(--bad)}
+#filter{width:100%;padding:10px 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:500 13px 'JetBrains Mono',monospace;outline:none;margin:0 0 16px}
+#filter:focus{border-color:var(--accent)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{text-align:left;padding:7px 6px;border-top:1px solid var(--line);vertical-align:middle}
+th{color:var(--muted);font:500 11px/1 'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.06em;border-top:0}
+td.a{text-align:right;white-space:nowrap}
+td.a button{margin-left:4px}
+.mono{font:500 12px 'JetBrains Mono',monospace}
+.tag{font:500 10.5px/1 'JetBrains Mono',monospace;border:1px solid var(--line);border-radius:999px;padding:2px 7px;margin-left:6px;color:var(--muted)}
+.tag.bad{color:var(--bad);border-color:rgba(255,123,123,.45)}
+.wrap{max-height:420px;overflow:auto}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 14px;font-size:13px}
+@media (max-width:640px){td.hide-sm,th.hide-sm{display:none}}
+</style>
+</head>
+<body>
+<main>
+  <a href="./">← live map</a>
+  <h1>Live map admin</h1>
+  <p class="sub">Hide names, block browsers, and clear bad data. Only browsers listed under <code>admins</code> in Firebase can change anything here.</p>
+
+  <div class="card" id="who">
+    <h2>This browser</h2>
+    <div class="muted">Signing in…</div>
+  </div>
+
+  <div id="tools" hidden>
+    <input id="filter" placeholder="filter everything below…" autocomplete="off" spellcheck="false">
+    <div class="card"><h2>Players <span class="n" id="nPlayers"></span></h2><div class="wrap"><table id="players"></table></div></div>
+    <div class="card"><h2>Hidden names and blocked browsers <span class="n" id="nBans"></span></h2><div class="wrap"><table id="bans"></table></div></div>
+    <div class="card"><h2>Doors players taught the map <span class="n" id="nDoors"></span></h2><div class="wrap"><table id="doors"></table></div></div>
+    <div class="card"><h2>Learned maps <span class="n" id="nMaps"></span></h2><div class="wrap"><table id="maps"></table></div></div>
+    <div class="card"><h2>Saved map objects <span class="n" id="nProps"></span></h2><div class="wrap"><table id="props"></table></div></div>
+    <div class="card"><h2>Sightings and respawn timers</h2>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="danger" id="clearSight">clear all sightings</button><button class="danger" id="clearRes">clear all respawn timers</button><button class="danger" id="clearLive">clear all live scenes</button></div>
+    </div>
+  </div>
+</main>
+<div id="toast" hidden></div>
+<script src="config.js?v=34"></script>
+<script type="module" src="admin.js?v=34"></script>
+</body>
+</html>

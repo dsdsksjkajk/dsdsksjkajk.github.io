@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.8.0
+// @version      4.12.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -19,7 +19,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.8.0';
+    const VERSION = '4.12.0';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -213,7 +213,7 @@
     // for the hover card on the website: shown name, hp, max hp, and flags (a = aggressive, c = in combat, s = shiny)
     function npcInfo(n) {
         try {
-            const label = String(n.label || '').replace(/[^A-Za-z0-9_.' -]/g, '').slice(0, 30);
+            const label = String(n.label || '').replace(/[^A-Za-z0-9_. -]/g, '').slice(0, 30);
             const hp = Math.max(0, Math.min(999999, parseInt(n.hp, 10) || 0)), mhp = Math.max(0, Math.min(999999, parseInt(n.max_hp, 10) || 0));
             return [label, hp, mhp, (n.is_aggressive ? 'a' : '') + (n.in_combat ? 'c' : '') + (n.is_shiny ? 's' : '')];
         } catch (e) { return ['', 0, 0, '']; }
@@ -223,21 +223,22 @@
         let npcList = '', others = '';
         try {
             npcList = Object.values(npcs).filter(n => n && !n.is_hidden).slice(0, 80).map(n => [
-                String(n.uuid).slice(0, 8), n.name, r2(n.client_x / ts), r2(n.client_y / ts), n.width || 1, n.height || 1, n.is_facing_left ? 1 : 0,
+                String(n.uuid).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 8), String(n.name).replace(/[^A-Za-z0-9_.-]/g, ''), r2(n.client_x / ts), r2(n.client_y / ts), n.width || 1, n.height || 1, n.is_facing_left ? 1 : 0,
                 ...npcAnim(n), ...npcInfo(n),
             ].join('|')).join(';').slice(0, 12000);
         } catch (e) { /* no npcs */ }
         try {
             others = Object.keys(players).filter(u => u !== me && players[u] && typeof players[u].client_x === 'number').slice(0, 50).map(u => [
-                String(u).slice(0, 30), r2(players[u].client_x / ts), r2(players[u].client_y / ts), players[u].face_left ? 1 : 0, lookOf(u),
+                String(u).replace(/[^A-Za-z0-9_. -]/g, '').slice(0, 30), r2(players[u].client_x / ts), r2(players[u].client_y / ts), players[u].face_left ? 1 : 0, lookOf(u),
             ].join('|')).join(';').slice(0, 20000);
         } catch (e) { /* no players */ }
         return { npcs: npcList, others };
     }
     function objectsOf() {
         try {
+            const orig = origByMap.get(g(() => current_map, '')) || new Map();
             return map_objects.slice(0, 600).map(o => [
-                o.filename, o.x, o.y,
+                DEPLETED_RE.test(o.filename) && orig.get(o.x + '_' + o.y) || o.filename, o.x, o.y,   // a mined rock is saved as the rock
                 (o.contains_shadow_layer_images ? 's' : '') + (o.contains_lower_layer_images ? 'l' : '') + (o.contains_upper_layer_images ? 'u' : ''),
             ].join('|')).join(';').slice(0, 30000);
         } catch (e) { return ''; }
@@ -329,7 +330,13 @@
             await remove('world/live', Object.keys(await byTime('world/live', now - LIVE_STALE_MS)));
             // 2. players gone for two weeks (never yourself)
             await remove('players', Object.keys(await byTime('players', now - PLAYER_GONE_MS)).filter(k => k !== keyFor(myName)));
-            // 3. the old map objects (world/objects), replaced by world/props
+            // 3. shiny / boss sightings older than a day
+            await remove('world/sightings', Object.keys(await byTime('world/sightings', now - 864e5)));
+            // 3a. respawn timers older than 2 hours (the resource is surely back)
+            const rs = await get('world/respawn.json'), oldRes = {};
+            for (const [m, list] of Object.entries(rs)) for (const [pos, v] of Object.entries(list || {})) if (!v || v.t < now - 2 * 3600e3) oldRes[`world/respawn/${m}/${pos}`] = null;
+            if (Object.keys(oldRes).length) await fetch(`${DB}/.json?auth=${token}`, { method: 'PATCH', body: JSON.stringify(oldRes) });
+            // 3b. the old map objects (world/objects), replaced by world/props
             await remove('world/objects', Object.keys(await get('world/objects.json?shallow=true')));
             // 4. your own heatmap days older than a few days
             const log = JSON.parse(localStorage.getItem(HEATLOG_KEY) || '{}');
@@ -354,6 +361,10 @@
         if (r.status === 401 && !retried) {
             const j = await r.json().catch(() => ({}));
             if (/expired/i.test(j.error || '')) { A.expires = 0; return put(state, true); }
+            // The map's owner can block a browser or hide a name: say so instead of "name taken".
+            const flag = async p => (await fetch(`${DB}/${p}.json?auth=${token}`)).json().catch(() => null);
+            if (await flag(`blocked/${A.uid}`) === true) { const e = new Error('This browser has been blocked from the live map by its owner.'); e.taken = true; throw e; }
+            if (await flag(`hidden/${encodeURIComponent(keyFor(state.name))}`) === true) { const e = new Error('This name has been hidden from the live map by its owner.'); e.taken = true; throw e; }
             // A brand-new name has to be claimed together with the name rate limit (one new name per 10 minutes).
             const existing = await (await fetch(`${DB}/players/${encodeURIComponent(keyFor(state.name))}.json`)).json().catch(() => null);
             if (!existing) {
@@ -437,6 +448,99 @@
     }
     for (const [key, list] of Object.entries(doorBook)) if (list.some(q => q.n >= 2 && (!q.sent || q.n >= q.sent * 2))) doorDirty.add(key);
 
+    /* ---------------- sightings: shiny NPCs and bosses ----------------
+       Any shiny NPC or boss on your screen is reported to world/sightings (what, where, who saw it), at most once a
+       minute per NPC, so everyone on the website can see "recent sightings" and get alerts. */
+    const BOSSES = new Set(['deranged_mage', 'ghostly_deranged_mage', 'silkfang', 'giant_flufflare', 'noctyrix', 'mad_priest',
+        'warroot', 'not_so_retired_pirate', 'zebeth', 'volcky', 'evil_tree', 'bull']);   // from flatmmo.wiki "Boss Monsters"
+    const norm = v => String(v || '').toLowerCase().replace(/\(.*?\)/g, '').trim().replace(/[\s-]+/g, '_').replace(/[^a-z0-9_]/g, '');
+    const sightSent = new Map();   // npc id -> time reported
+    let sightQueue = [], sightLast = 0;
+    function lookForSightings() {
+        if (paused || updateRequired || !lastSent) return;
+        const s = readState(); if (!s || s.map === 'unknown') return;
+        const ts = g(() => TILE_SIZE, 64) || 64, now = Date.now();
+        for (const n of Object.values(g(() => npcs, {}) || {})) {
+            if (!n || n.is_hidden) continue;
+            const boss = BOSSES.has(norm(n.name)) || BOSSES.has(norm(n.label));
+            const shiny = !!n.is_shiny;
+            if (!boss && !shiny) continue;
+            const id = (s.map + '_' + String(n.uuid)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+            if (now - (sightSent.get(id) || 0) < 60000 || sightQueue.some(q => q.id === id)) continue;
+            sightQueue.push({ id, v: {
+                t: SV, map: s.map, x: Math.round(n.client_x / ts), y: Math.round(n.client_y / ts),
+                name: String(n.name).replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'npc',
+                label: String(n.label || '').replace(/[^A-Za-z0-9_. -]/g, '').slice(0, 40),
+                shiny, boss, hp: Math.max(0, parseInt(n.hp, 10) || 0), mhp: Math.max(0, parseInt(n.max_hp, 10) || 0),
+                by: String(s.name).replace(/[^A-Za-z0-9_ -]/g, '').slice(0, 30) || 'someone',
+            } });
+        }
+        if (sightQueue.length > 20) sightQueue = sightQueue.slice(-20);
+    }
+    async function shareSightings() {
+        if (!sightQueue.length || Date.now() - sightLast < 3500 || !A.uid) return;
+        const q = sightQueue.shift(); sightLast = Date.now();
+        try { const r = await writeWithThrottle('sight', `world/sightings/${q.id}`, q.v); if (r.ok) sightSent.set(q.id, Date.now()); }
+        catch (e) { /* skip this one */ }
+    }
+
+    /* ---------------- respawn timers ----------------
+       Watches the resources on your map. When a rock, tree, plant or spot turns into its used-up version (empty_rock,
+       oak_tree_stump, sunflower_depleted…) the spot goes to world/respawn/<map>/<x_y> with the time; when it comes back the
+       spot is cleared and the time it took is learned. Your own typical time per resource goes to world/respawnTimes, so
+       the website can say "back in about 20 s". Only changes you actually watch happen count. */
+    const DEPLETED_RE = /(_stump|_depleted|_empty|^empty_rock|^empty_[a-z_]+)$/;
+    const origByMap = new Map();     // map -> Map("x_y" -> resource name seen there)
+    const downAt = new Map();        // "map|x_y" -> { orig, at }
+    const resTimes = {};             // resource -> [ms, …] (this browser)
+    try { Object.assign(resTimes, JSON.parse(localStorage.getItem('dsLiveMap_respawn') || '{}')); } catch (e) { /* fresh */ }
+    let resQueue = {}, resTimesDirty = new Set(), resLast = 0, resMap = null;
+    function watchResources() {
+        if (paused || updateRequired || !lastSent) return;
+        const map = g(() => current_map, ''); if (!map) return;
+        if (map !== resMap) { resMap = map; return; }   // just arrived: let the object list settle first
+        if (!origByMap.has(map)) origByMap.set(map, new Map());
+        const orig = origByMap.get(map), now = Date.now(), here = new Set();
+        for (const o of g(() => map_objects, []) || []) {
+            const pos = o.x + '_' + o.y, key = map + '|' + pos, name = String(o.filename || '');
+            here.add(pos);
+            if (DEPLETED_RE.test(name)) {
+                const was = orig.get(pos);
+                if (was && !downAt.has(key)) { downAt.set(key, { orig: was, at: now }); resQueue[`world/respawn/${keyFor(map)}/${pos}`] = { f: was.replace(/[^A-Za-z0-9_]/g, '').slice(0, 50), t: SV }; }
+            } else {
+                const d = downAt.get(key);
+                if (d) {
+                    downAt.delete(key);
+                    resQueue[`world/respawn/${keyFor(map)}/${pos}`] = null;
+                    const took = now - d.at;
+                    if (d.orig === name && took > 2000 && took < 7200000) {
+                        const list = resTimes[name] = (resTimes[name] || []).concat(took).slice(-15);
+                        if (list.length >= 2) resTimesDirty.add(name);
+                        try { localStorage.setItem('dsLiveMap_respawn', JSON.stringify(resTimes)); } catch (e) { /* fine */ }
+                    }
+                }
+                orig.set(pos, name);
+            }
+        }
+    }
+    async function shareResources() {
+        if (Date.now() - resLast < 1500 || !A.uid) return;
+        const body = resQueue; resQueue = {};
+        for (const name of [...resTimesDirty].slice(0, 5)) {
+            const list = [...resTimes[name]].sort((a, b) => a - b), med = list[Math.floor(list.length / 2)];
+            body[`world/respawnTimes/${name.replace(/[^A-Za-z0-9_]/g, '').slice(0, 50)}/${A.uid}`] = Math.round(Math.min(7200000, Math.max(1000, med)));
+            resTimesDirty.delete(name);
+        }
+        if (!Object.keys(body).length) return;
+        resLast = Date.now();
+        try {
+            const t = await A.getToken();
+            body['throttle/' + A.uid + '/res'] = SV;
+            const r = await fetch(`${DB}/.json?auth=${t}`, { method: 'PATCH', body: JSON.stringify(body) });
+            if (!r.ok) for (const [k, v] of Object.entries(body)) if (k.startsWith('world/respawn/') && resQueue[k] === undefined) resQueue[k] = v;
+        } catch (e) { for (const [k, v] of Object.entries(body)) if (k.startsWith('world/respawn/') && resQueue[k] === undefined) resQueue[k] = v; }
+    }
+
     const changed = (a, b) => !b || a.x !== b.x || a.y !== b.y || a.map !== b.map || a.path !== b.path
         || a.act !== b.act || a.area !== b.area || a.hp !== b.hp || a.lvl !== b.lvl || a.fl !== b.fl;
 
@@ -497,7 +601,7 @@
         <div>Your dot is <b class="state"></b> on the public map.</div>
         <p class="m status"></p>
         <p class="m upd" hidden></p>
-        <div style="margin-top:8px"><button data-a="pause"></button><button data-a="open">Open map</button><button data-a="update" hidden>Update</button></div>
+        <div style="margin-top:8px"><button data-a="pause"></button><button data-a="open">Open map</button><button data-a="mini"></button><button data-a="update" hidden>Update</button></div>
         <h5>Moving to another browser or PC?</h5>
         <div><button data-a="copy">Copy transfer code</button><button data-a="use">Use a code</button></div>
         <div class="usebox" hidden><input class="code" placeholder="Paste the code from your other browser"><button data-a="apply">Apply</button></div>
@@ -528,6 +632,7 @@
         } catch (e) { tmsg("Couldn't copy: " + e.message, 'bad'); }
     };
     $('[data-a=update]').onclick = () => window.open(SCRIPT_URL, '_blank', 'noopener');
+    $('[data-a=mini]').onclick = () => { setMini(!mini.on); renderBox(); };
     $('[data-a=use]').onclick = () => { $('.usebox').hidden = !$('.usebox').hidden; };
     $('[data-a=apply]').onclick = async () => {
         const code = $('.code').value;
@@ -555,17 +660,162 @@
         $('[data-a=update]').hidden = !upd;
         $('.state').textContent = updateRequired ? 'not shared' : paused ? 'hidden' : 'shown';
         $('[data-a=pause]').textContent = paused ? 'Show me' : 'Hide me';
+        $('[data-a=mini]').textContent = mini.on ? 'Hide mini-map' : 'Mini-map';
         $('.status').textContent = statusText;
     }
 
+
+    /* ---------------- mini-map (in the game) ----------------
+       A small map in a corner: your map and its neighbours, you, players and monsters near you (straight from the game),
+       doors players have mapped, and recent shiny / boss sightings. It doesn't keep a connection open (Firebase's free
+       plan only allows 100 at once): doors are fetched once per map, sightings once a minute. Off until you turn it on
+       (panel button or Alt+M); drag it by its top bar. */
+    const MINI_KEY = 'dsLiveMap_mini';
+    const SIZES = [[210, 130, 4], [290, 180, 5], [400, 250, 6]];   // width, height, pixels per tile
+    let mini = { on: false, size: 1, x: null, y: null };
+    try { mini = Object.assign(mini, JSON.parse(localStorage.getItem(MINI_KEY) || '{}')); } catch (e) { /* defaults */ }
+    const saveMini = () => { try { localStorage.setItem(MINI_KEY, JSON.stringify(mini)); } catch (e) { /* fine */ } };
+    const miniEl = document.createElement('div');
+    miniEl.id = 'dslm-mini';
+    miniEl.innerHTML = `<style>
+      #dslm-mini{position:fixed;z-index:99998;background:rgba(14,16,19,.92);border:1px solid #2A2E35;border-radius:10px;overflow:hidden;
+        font:12px/1.3 Inter,system-ui,sans-serif;color:#ECE9E4;box-shadow:0 6px 24px rgba(0,0,0,.45);user-select:none}
+      #dslm-mini .bar{display:flex;align-items:center;gap:6px;padding:4px 6px 4px 9px;cursor:move;border-bottom:1px solid #2A2E35}
+      #dslm-mini .ttl{flex:1;font:600 11px/1 'JetBrains Mono',ui-monospace,monospace;color:#E8A33D;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      #dslm-mini button{font:600 12px/1 Inter,sans-serif;color:#8B8F98;background:none;border:0;cursor:pointer;padding:2px 4px}
+      #dslm-mini button:hover{color:#E8A33D}
+      #dslm-mini canvas{display:block;cursor:pointer}
+      #dslm-mini .foot{padding:4px 9px;color:#8B8F98;font:500 10.5px/1.35 'JetBrains Mono',ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      #dslm-mini .foot b{color:#E8A33D;font-weight:500}
+    </style><div class="bar"><span class="ttl">map</span><button class="sz" title="Size">⤢</button><button class="op" title="Open the live map">↗</button><button class="cl" title="Hide (Alt+M)">×</button></div>
+    <canvas></canvas><div class="foot"></div>`;
+    const mq = q => miniEl.querySelector(q), mcv = mq('canvas'), mctx = mcv.getContext('2d');
+    function placeMini() {
+        const [w, h] = SIZES[mini.size] || SIZES[1], dpr = window.devicePixelRatio || 1;
+        mcv.style.width = w + 'px'; mcv.style.height = h + 'px'; mcv.width = w * dpr; mcv.height = h * dpr;
+        miniEl.style.width = w + 'px';
+        const x = mini.x == null ? innerWidth - w - 14 : Math.max(0, Math.min(innerWidth - w, mini.x));
+        const y = mini.y == null ? 14 : Math.max(0, Math.min(innerHeight - 60, mini.y));
+        miniEl.style.left = x + 'px'; miniEl.style.top = y + 'px';
+    }
+    function setMini(on) {
+        mini.on = on; saveMini();
+        if (on) { if (!miniEl.isConnected) document.body.appendChild(miniEl); placeMini(); loadAreas(); fetchSightings(); }
+        else miniEl.remove();
+    }
+    mq('.cl').onclick = () => { setMini(false); renderBox(); };
+    mq('.sz').onclick = () => { mini.size = (mini.size + 1) % SIZES.length; saveMini(); placeMini(); };
+    const openSite = () => { const n = g(() => Globals.local_username, ''); window.open(MAP_URL + (n ? '?follow=' + encodeURIComponent(n) : ''), '_blank', 'noopener'); };
+    mq('.op').onclick = openSite; mcv.onclick = openSite;
+    mq('.bar').addEventListener('pointerdown', e => {
+        if (e.target.tagName === 'BUTTON') return;
+        const r = miniEl.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+        const move = ev => { mini.x = ev.clientX - dx; mini.y = ev.clientY - dy; placeMini(); };
+        const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); saveMini(); };
+        addEventListener('pointermove', move); addEventListener('pointerup', up);
+    });
+    addEventListener('keydown', e => { if (e.altKey && (e.key === 'm' || e.key === 'M' || e.code === 'KeyM')) { e.preventDefault(); setMini(!mini.on); renderBox(); } });
+    addEventListener('resize', () => { if (mini.on) placeMini(); });
+    // small public reads (no live connection)
+    const pubGet = async (path, q = '') => { const t = await A.getToken(); const r = await fetch(`${DB}/${path}.json?auth=${t}${q}`); return r.ok ? r.json() : null; };
+    let areas = null, doorsFor = new Map(), miniSights = [];
+    async function loadAreas() { if (areas) return; areas = {}; try { for (const [k, v] of Object.entries((await pubGet('world/maps')) || {})) if (v && v.area) areas[k] = v.area; } catch (e) { /* names are optional */ } }
+    async function loadDoors(map) {
+        if (doorsFor.has(map)) return; doorsFor.set(map, []);
+        try {
+            const v = (await pubGet(`world/links/${keyFor(map)}`)) || {};
+            const out = [];
+            for (const [b, votes] of Object.entries(v)) {
+                const cl = [];
+                for (const [uid, str] of Object.entries(votes || {})) for (const part of String(str).split(';')) {
+                    const [fx, fy, tx, ty, n] = part.split('|').map(Number); if (![fx, fy, n].every(Number.isFinite)) continue;
+                    let c = cl.find(q => Math.abs(q.fx - fx) <= 1 && Math.abs(q.fy - fy) <= 1);
+                    if (!c) cl.push(c = { b, fx, fy, uids: new Set(), n: 0 });
+                    c.uids.add(uid); c.n = Math.max(c.n, n);
+                }
+                for (const c of cl) if ((c.uids.size >= 2 || c.n >= 4) && !(/^m\d+_\d+$/.test(b) && /^m\d+_\d+$/.test(map) && (c.fx <= 0 || c.fy <= 0 || c.fx >= 23 || c.fy >= 13))) out.push(c);
+            }
+            doorsFor.set(map, out);
+        } catch (e) { doorsFor.delete(map); }
+    }
+    async function fetchSightings() {
+        try { const v = (await pubGet('world/sightings', `&orderBy=${encodeURIComponent('"t"')}&startAt=${Date.now() - 600000}`)) || {}; miniSights = Object.values(v).filter(q => q && q.map); }
+        catch (e) { /* next minute */ }
+    }
+    setInterval(() => { if (mini.on && !document.hidden) fetchSightings(); }, 60000);
+    const titleCase = t => String(t).replace(/\d+$/, '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).trim();
+    const placeOf = m => { const sm = /^m\d+_\d+_(.+)$/.exec(m); return sm ? titleCase(sm[1]) : (areas && areas[m]) || m; };
+    const mimg = new Map();
+    function mapImg(name) {
+        let im = mimg.get(name);
+        if (!im) { im = new Image(); im.onerror = () => { im.bad = true; }; im.src = `${location.origin}/images/maps/${name}.png`; mimg.set(name, im); }
+        return im.complete && !im.bad && im.naturalWidth ? im : null;
+    }
+    function drawMini() {
+        if (!mini.on || document.hidden || !miniEl.isConnected) return;
+        const s = readState(); if (!s) return;
+        const me = g(() => players[Globals.local_username], null), ts = g(() => TILE_SIZE, 64) || 64;
+        const [w, h, pp] = SIZES[mini.size] || SIZES[1], dpr = window.devicePixelRatio || 1;
+        const cx = me ? me.client_x / ts + .5 : s.tx, cy = me ? me.client_y / ts + .5 : s.ty;
+        mctx.setTransform(dpr, 0, 0, dpr, 0, 0); mctx.imageSmoothingEnabled = false;
+        mctx.fillStyle = '#0E1013'; mctx.fillRect(0, 0, w, h);
+        const scr = (x, y) => [(x - cx) * pp + w / 2, (y - cy) * pp + h / 2];
+        loadDoors(s.map);
+        const grid = /^m(\d+)_(\d+)$/.exec(s.map);
+        const tiles = [];   // [map, ox, oy] in tiles relative to the current map
+        if (grid) for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) tiles.push([`m${+grid[1] + dx}_${+grid[2] + dy}`, dx * 24, -dy * 14]);
+        else tiles.push([s.map, 0, 0]);
+        for (const [m, ox, oy] of tiles) { const im = mapImg(m); if (!im) continue; const [x, y] = scr(ox, oy); mctx.drawImage(im, x, y, 24 * pp, 14 * pp); }
+        mctx.strokeStyle = 'rgba(232,163,61,.35)'; mctx.lineWidth = 1;
+        { const [x, y] = scr(0, 0); mctx.strokeRect(x + .5, y + .5, 24 * pp - 1, 14 * pp - 1); }
+        const dot = (x, y, r, fill, line) => { const [sx, sy] = scr(x, y); mctx.beginPath(); mctx.arc(sx, sy, r, 0, Math.PI * 2); mctx.fillStyle = fill; mctx.fill(); if (line) { mctx.strokeStyle = line; mctx.lineWidth = 1.5; mctx.stroke(); } };
+        // monsters and people (same map, from the game)
+        for (const n of Object.values(g(() => npcs, {}) || {})) {
+            if (!n || n.is_hidden) continue;
+            const x = n.client_x / ts + (n.width || 1) / 2, y = n.client_y / ts + .5;
+            if (n.is_shiny) dot(x, y, 3.5, '#E8A33D', '#0E1013'); else dot(x, y, 2, n.is_aggressive ? '#FF7B7B' : '#C9B48A');
+        }
+        for (const [name, p] of Object.entries(g(() => players, {}) || {})) {
+            if (!p || name === Globals.local_username) continue;
+            dot(p.client_x / ts + .5, p.client_y / ts + .5, 3, '#7FB4FF', '#0E1013');
+        }
+        // doors
+        mctx.font = "500 9.5px 'JetBrains Mono',monospace"; mctx.textAlign = 'center'; mctx.textBaseline = 'top';
+        for (const d of doorsFor.get(s.map) || []) {
+            const [x, y] = scr(d.fx + .5, d.fy + .5);
+            mctx.strokeStyle = '#E8A33D'; mctx.lineWidth = 2; mctx.beginPath(); mctx.arc(x, y, 4, 0, Math.PI * 2); mctx.stroke();
+            if (mini.size > 0) { const t = placeOf(d.b), tw = mctx.measureText(t).width + 6; mctx.fillStyle = 'rgba(14,16,19,.8)'; mctx.fillRect(x - tw / 2, y + 6, tw, 12); mctx.fillStyle = '#E8A33D'; mctx.fillText(t, x, y + 7); }
+        }
+        // sightings on these maps
+        const now = Date.now();
+        for (const q of miniSights) {
+            const t = tiles.find(tt => tt[0] === q.map); if (!t || now - q.t > 600000) continue;
+            const [x, y] = scr(t[1] + q.x + .5, t[2] + q.y + .5), col = q.boss ? '#FF7B7B' : '#E8A33D', r = 6;
+            mctx.fillStyle = col; mctx.beginPath();
+            for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * .45 : r; mctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+            mctx.closePath(); mctx.fill();
+        }
+        dot(cx, cy, 4, '#E8A33D', '#0E1013');   // you
+        mq('.ttl').textContent = `${s.area || placeOf(s.map)} (${s.tx}, ${s.ty})`;
+        const fresh = miniSights.filter(q => now - q.t < 600000).sort((a, b) => b.t - a.t)[0];
+        mq('.foot').innerHTML = fresh ? `<b>${fresh.boss ? '☠' : '✦'} ${fresh.shiny ? 'shiny ' : ''}${String(fresh.label || fresh.name).replace(/[<>&]/g, '')}</b> · ${placeOf(fresh.map).replace(/[<>&]/g, '')} · ${Math.max(1, Math.round((now - fresh.t) / 60000))}m ago`
+            : 'no shiny or boss sightings in the last 10 min';
+    }
+    setInterval(drawMini, 100);
+
     /* ---------------- start ---------------- */
     document.body.appendChild(root);
+    if (mini.on) setMini(true);
     if (API_KEY.startsWith('PASTE')) { setStatus('bad', 'Live map: fill in the config'); return; }
     setStatus(paused ? 'off' : 'wait', paused ? 'Hidden from the map' : 'Starting…');
     renderBox();
     setInterval(tick, SEND_EVERY_MS);
     setInterval(doorSample, DOOR_SAMPLE_MS);
     setInterval(shareDoors, 2000);
+    setInterval(lookForSightings, 3000);
+    setInterval(watchResources, 1000);
+    setInterval(shareResources, 500);
+    setInterval(shareSightings, 1000);
     window.addEventListener('pagehide', markOffline);
     checkVersion(); setInterval(checkVersion, 30 * 60 * 1000);
     // tidy the database a few minutes in (random, so not everyone does it at once)

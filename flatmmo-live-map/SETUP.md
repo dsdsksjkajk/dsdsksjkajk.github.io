@@ -69,6 +69,76 @@ The hosted `flatmmo-live-map.user.js` is the single source of truth. Its `@versi
 - If an old version causes problems, raise `MIN_VERSION`. Older scripts stop sharing, their pill turns red ("Update needed: click here"), and the website keeps their data off the map, listing them as "update script".
 - Players on scripts from before version checks (4.3.0 and older) get an "old script" tag in the list.
 
+## Install as an app
+
+The map can be added to a phone's home screen or a computer as an app. It opens full-screen with its own icon.
+- **Android / Chrome / Edge:** an **install app** button appears in the panel when the browser allows it. You can also use the browser menu → Install app / Add to Home screen.
+- **iPhone / iPad (Safari):** Share → **Add to Home Screen**.
+
+Files: `manifest.webmanifest` (name, colours, icons), `icons/` and `sw.js`, the offline helper. When you're online, the site is always fetched fresh (uploads show up straight away). A copy is kept for when you're offline, and up to 250 map pictures are kept so they load instantly. Firebase data never goes through it.
+
+Alerts still only work while the app is open. Notifications when it's fully closed would need a server (Firebase's paid plan).
+
+## Admin tools
+
+The admin page is at **`/flatmmo-live-map/admin.html`** (not linked from the map). It signs your browser in and shows its **admin ID**. To make that browser an admin, do this once in the Firebase console → Realtime Database → Data: add `admins` → `<that ID>` = `true`. The rules don't let anyone write to `admins`, so nobody can make themselves admin from a browser.
+
+As an admin you can:
+- **hide a name:** it disappears from the map (also as a nearby player), and nobody can share under it. Their script says "This name has been hidden from the live map by its owner."
+- **block a browser:** that browser can't write anything any more (no position, objects, doors, sightings…). Its script says it's blocked.
+- **delete** a player entry, a door, a learned map or a map's saved objects, and clear all sightings, respawn timers or live scenes.
+
+Unhide and unblock are in the same lists. The ID belongs to one browser: if you clear its site data you get a new ID, and you need to add that one too.
+
+## Wiki links
+
+Click a monster, NPC or resource (rock, tree, fishing spot…) on the map for a small card with **wiki ↗** and **route here**. Place search results have a **wiki** button, and the sightings list a **wiki ↗** link. Links use flatmmo.wiki's search (`index.php?title=Special:Search&go=Go&search=…`), which opens the page directly when the name matches one, and shows search results otherwise. Press Esc or click elsewhere to close the card.
+
+## Respawn timers
+
+Script 4.11.0 watches the resources on your map. When a rock, tree, plant or stall turns into its used-up version (`empty_rock`, `oak_tree_stump`, `sunflower_depleted`…), the spot goes to `world/respawn/<map>/<x_y>` with the time. When it comes back, the spot is cleared, and your browser learns how long that resource took. Its typical time per resource goes to `world/respawnTimes`.
+
+On the website (zoomed in), used-up spots get a small badge:
+- **"~20s" with a filling ring:** a time is known (the middle of everyone's learned times), counting down.
+- **"soon":** past the usual time.
+- **just a time ("12s"):** no one has watched that resource come back yet, so it shows how long it's been down.
+
+Place search shows it too, for example "iron rock · Everbrook · 1 down, back in 20s". Only changes someone actually watched count. Saved map objects now keep the original resource name even if it was used up when saved. Old entries (2 hours or more) are cleaned up automatically.
+
+## In-game mini-map
+
+Script 4.10.0 adds a small map inside FlatMMO. Turn it on with the **Mini-map** button in the script's panel, or with **Alt+M**. It shows:
+- your map and the maps around it, centred on you
+- players near you (blue), monsters (red if aggressive), shiny NPCs (gold)
+- doors players have mapped, labelled with where they go
+- shiny and boss sightings from the last 10 minutes (stars), with the latest one written underneath
+
+Drag it by its top bar, press ⤢ to change its size, ↗ (or click the map) to open the website following you, and × to hide it. It remembers whether it's on, its size and where you put it. It doesn't keep a connection open: doors are fetched once per map and sightings once a minute.
+
+## Route finder
+
+Search for a place and press **route** on a result for directions there. The route starts from the player you're following, or from the middle of the screen if you're not following anyone. It's drawn on the map as a dashed line, with steps like "Walk east through 2 maps to East Fields", then "Take the way at (12, 6) into Shop", then "Arrive at …".
+
+How maps connect:
+- **walking:** maps side by side in the same view. It uses a crossing spot players actually walked, when one is known.
+- **doors:** ones players have taught the map (see Doors and joins).
+- **rough links:** for entrances nobody has mapped yet (a room to its map, a lower layer to the one above, a named area to the nearest map). These show as "Find the way into/down to … (entrance not mapped yet)", and get replaced by real doors as players use them.
+
+Lines are straight between crossing points, so they're directions, not an exact path around walls and water. If you're following someone, the route updates as they move and says when they've arrived.
+
+## Sightings (shiny NPCs and bosses)
+
+Script 4.9.0 reports any **shiny NPC** or **boss** on your screen to `world/sightings`: what it is, where, its HP, and who saw it. Each NPC is reported at most once a minute. Bosses are recognised by name, from the wiki's Boss Monsters list (Deranged Mage, Ghostly Deranged Mage, Silkfang, Giant Flufflare, Noctyrix, Mad Priest, Warroot, Not So Retired Pirate, Zebeth, Volcky, Evil Tree, Bull). If new bosses are added, update `BOSSES` in the script.
+
+On the website, the **sightings** button lists the last 2 hours (click one to jump there), and fresh ones (last 10 minutes) get a pulsing star on the map. The alerts panel has "shiny NPC spotted anywhere" and "boss spotted anywhere". Sightings older than a day are cleaned up automatically. Reports are rate-limited (every 3 s) and format-checked like everything else.
+
+## Connection saver
+
+Firebase's free plan allows **100 open connections at once**, and it can't be raised. Each open map tab is one connection. The game script isn't, because it only sends short one-off requests. So a map tab only stays connected while someone is using it:
+- **in the background for 30 seconds:** it disconnects and checks every 20 seconds instead (alerts keep working). It reconnects as soon as you switch back.
+- **open but untouched for an hour:** it pauses with "Paused to save space for others. Tap anywhere to carry on."
+- **can't connect at all** (all 100 taken): it shows "The map is very busy right now…", updates every few seconds without a live connection, and tries for a live spot again every 2 minutes.
+
 ## Alerts
 
 Press **alerts** (bottom bar) to set them up:
@@ -121,7 +191,7 @@ Joins move whole blocks of maps, so they always need **two players**, and are sk
 
 Anyone can get an anonymous login with the public API key, so the rules guard the shared data:
 - **Rate limits.** Every shared write must include that browser's "last write" time (`throttle/<uid>/…`), and the rules refuse writes that come too soon: live scenes every 0.6 s, learned maps every 0.8 s, map objects every 3 s, door reports every 5 s, and one new player name per 10 minutes.
-- **Strict formats.** Map objects and live scenes must look exactly like what the game produces, so no HTML or junk text. A player's name must match their entry.
+- **Strict formats (no apostrophes: Firebase's rule checker can't handle them inside patterns).** Map objects and live scenes must look exactly like what the game produces, so no HTML or junk text. A player's name must match their entry.
 - **No vandal deletes.** Map objects and learned maps can't be deleted. Live scenes only once they're 2 minutes stale, and players only by themselves or after 14 days idle.
 - **Website caps.** At most 120 NPCs and 80 nearby players per scene, and 300 rows in the list (search still finds everyone).
 

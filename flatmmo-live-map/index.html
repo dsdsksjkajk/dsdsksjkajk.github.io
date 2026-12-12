@@ -3,6 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0E1013">
+<link rel="icon" type="image/png" href="icons/favicon-64.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Live map">
 <title>FlatMMO live map · dsdsksjkajk</title>
 <meta name="description" content="Where players are in FlatMMO right now, moving live.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -100,11 +107,39 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
 #tip .tip-hp{display:flex;align-items:center;gap:8px;font:500 11px/1 'JetBrains Mono',monospace;color:var(--muted);margin:4px 0}
 #tip .tip-bar{flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}
 #tip .tip-bar i{display:block;height:100%;border-radius:3px}
+#tip.card{pointer-events:auto}
+#tip .tip-a{display:flex;gap:6px;margin-top:8px}
+#tip .tip-a a,#tip .tip-a button{flex:1;text-align:center;text-decoration:none;font:500 11.5px/1 'JetBrains Mono',monospace;color:var(--text);background:none;border:1px solid var(--line);border-radius:999px;padding:6px 8px;cursor:pointer}
+#tip .tip-a a:hover,#tip .tip-a button:hover{color:var(--accent);border-color:var(--accent)}
+.sight .wl{color:var(--accent);cursor:pointer}
+.sight .wl:hover{text-decoration:underline}
 #toasts{position:fixed;z-index:7;right:14px;top:calc(52px + env(safe-area-inset-top,0px));display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none}
 .toast{pointer-events:auto;cursor:pointer;max-width:300px;padding:9px 12px;border-radius:10px;background:rgba(23,26,31,.97);border:1px solid var(--line);border-left:3px solid var(--accent);box-shadow:0 8px 30px rgba(0,0,0,.4);font-size:13px;animation:tin .25s ease}
 .toast.quiet{border-left-color:var(--muted)}
 .toast small{display:block;color:var(--muted);font:500 11px/1.4 'JetBrains Mono',monospace}
 @keyframes tin{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+#routePanel{left:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px));width:300px;max-height:45vh;overflow:auto;padding:12px 14px;z-index:5}
+#routePanel .al-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:8px}
+#routePanel .al-h button{background:none;border:0;color:var(--muted);font:600 17px/1 Inter,sans-serif;cursor:pointer}
+#routePanel .al-k{color:var(--muted);font-size:11px}
+#routePanel ol{margin:8px 0 6px;padding-left:20px;font-size:13px;line-height:1.45}
+#routePanel li{margin:3px 0}
+#routePanel li.rough{color:#C9CDD6}
+#routePanel li small{color:var(--muted);font:500 11px/1.4 'JetBrains Mono',monospace}
+.route-btn{flex:none;margin-left:auto;font:500 10.5px/1 'JetBrains Mono',monospace;border:1px solid var(--line);border-radius:999px;padding:4px 8px;color:var(--muted)}
+.route-btn:hover{color:var(--accent);border-color:var(--accent)}
+#sightPanel{right:14px;bottom:calc(66px + env(safe-area-inset-bottom,0px));width:320px;max-height:70vh;overflow:auto;padding:12px 14px;z-index:6}
+#sightPanel .al-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+#sightPanel .al-h button{background:none;border:0;color:var(--muted);font:600 17px/1 Inter,sans-serif;cursor:pointer}
+#sightPanel .al-k{color:var(--muted);font-size:11px}
+.sight{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:9px 4px;cursor:pointer;color:var(--text);font:500 13px/1.35 Inter,sans-serif}
+.sight:hover{background:rgba(232,163,61,.08)}
+.sight b{font-weight:600}
+.sight .tag{font:500 10px/1 'JetBrains Mono',monospace;border:1px solid var(--line);border-radius:999px;padding:2px 6px;margin-left:6px;vertical-align:1px}
+.sight .tag.shiny{color:var(--accent);border-color:rgba(232,163,61,.45)}
+.sight .tag.boss{color:var(--bad);border-color:rgba(255,123,123,.45)}
+.sight small{display:block;color:var(--muted);font:500 11px/1.5 'JetBrains Mono',monospace}
+.sight.old{opacity:.6}
 #alerts{right:14px;bottom:calc(66px + env(safe-area-inset-bottom,0px));width:300px;max-height:70vh;overflow:auto;padding:12px 14px;z-index:6}
 #alerts .al-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
 #alerts .al-h button{background:none;border:0;color:var(--muted);font:600 17px/1 Inter,sans-serif;cursor:pointer}
@@ -133,6 +168,8 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   #controls{left:14px;right:14px;justify-content:center;flex-wrap:wrap}
   #controls select{order:-1;flex-basis:100%;max-width:none}
   #controls button{padding:8px 12px}
+  #routePanel{right:14px;width:auto;bottom:calc(130px + env(safe-area-inset-bottom,0px));max-height:35vh}
+  #sightPanel{left:14px;right:14px;width:auto;bottom:calc(130px + env(safe-area-inset-bottom,0px))}
   #alerts{left:14px;right:14px;width:auto;bottom:calc(130px + env(safe-area-inset-bottom,0px))}
   #toasts{left:14px;right:14px;align-items:stretch}
   #info{width:auto;right:14px}
@@ -156,6 +193,7 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <div class="foot">
     <span>Share yours too:</span>
     <a href="flatmmo-live-map.user.js" title="Opens in Tampermonkey">Install userscript</a>
+    <button class="linkbtn" id="installApp" type="button" hidden title="Add the live map to your home screen or desktop">install app</button>
   </div>
 </div>
 
@@ -163,6 +201,17 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
 <div id="crowd" hidden></div>
 <div id="tip" hidden></div>
 <div id="toasts" aria-live="polite"></div>
+<div id="routePanel" class="panel" hidden>
+  <div class="al-h"><b id="routeTitle">Route</b><button type="button" id="routeClose" aria-label="Clear route">×</button></div>
+  <div id="routeFrom" class="al-k"></div>
+  <ol id="routeSteps"></ol>
+  <div class="al-k" id="routeNote"></div>
+</div>
+<div id="sightPanel" class="panel" hidden>
+  <div class="al-h"><b>Sightings</b><button type="button" id="sightClose" aria-label="Close">×</button></div>
+  <div class="al-k" style="margin:0 0 8px">Shiny NPCs and bosses seen by players with the script, last 2 hours.</div>
+  <div id="sightList"></div>
+</div>
 <div id="alerts" class="panel" hidden>
   <div class="al-h"><b>Alerts</b><button type="button" id="alertsClose" aria-label="Close">×</button></div>
   <div class="al-s">Friends <span>(☆ a player in the list)</span></div>
@@ -172,6 +221,8 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <div id="alPlaces" class="al-list"></div>
   <form id="alPlaceForm" class="al-add"><input id="alPlaceIn" list="alPlaceNames" placeholder="e.g. Everbrook, Hell 2" autocomplete="off" spellcheck="false"><button type="submit">watch</button></form>
   <label class="al-o"><input type="checkbox" id="alOffline"> also when friends go offline</label>
+  <label class="al-o"><input type="checkbox" id="alShiny"> shiny NPC spotted anywhere</label>
+  <label class="al-o"><input type="checkbox" id="alBoss"> boss spotted anywhere</label>
   <label class="al-o"><input type="checkbox" id="alSound"> sound</label>
   <label class="al-o"><input type="checkbox" id="alDesktop"> desktop notifications (when this tab is in the background)</label>
   <div class="al-k">Alerts work while this page is open. Your list is saved in this browser.</div>
@@ -187,10 +238,11 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <button id="trails" type="button" title="Trails: everyone (followed player highlighted), only the followed player, or none">trails · all</button>
   <button id="heat" type="button" title="Where people have been today">heat</button>
   <button id="follow" type="button" class="on" title="Keep the camera on the selected player">follow</button>
+  <button id="sightBtn" type="button" title="Shiny NPCs and bosses players have seen recently">sightings</button>
   <button id="alertsBtn" type="button" title="Alerts: friends coming online, players arriving at places">alerts</button>
 </div>
 
-<script src="config.js?v=28"></script>
-<script type="module" src="app.js?v=28"></script>
+<script src="config.js?v=35"></script>
+<script type="module" src="app.js?v=35"></script>
 </body>
 </html>
