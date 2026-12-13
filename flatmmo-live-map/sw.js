@@ -1,7 +1,7 @@
 // Offline helper for the installed app. The site itself is always fetched fresh when online (so new uploads show up
 // straight away) and kept as a fallback for when you're offline. Map pictures from flatmmo.com are kept after the first
 // time, so they load instantly. Firebase data is never touched here.
-const SITE = 'livemap-site-v2', PICS = 'livemap-pics-v1', MAX_PICS = 250;
+const SITE = 'livemap-site-v3', PICS = 'livemap-pics-v1', MAX_PICS = 250;
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
     e.waitUntil((async () => {
@@ -18,7 +18,9 @@ self.addEventListener('fetch', e => {
     if (url.origin === location.origin) {   // the site: network first, cached copy when offline
         e.respondWith((async () => {
             try {
-                const res = await fetch(req);
+                // no-cache: always ask GitHub for the newest copy (a quick check when nothing changed), so an upload shows
+                // up straight away instead of after the browser's own 10-minute copy runs out
+                const res = await fetch(req, { cache: 'no-cache' });
                 if (res.ok) { const c = await caches.open(SITE); c.put(req, res.clone()); }
                 return res;
             } catch (err) {

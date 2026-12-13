@@ -92,8 +92,17 @@ function zoneXY(map) {
     const mv = layoutMoves.get(map); if (mv) { gx += mv[0]; gy += mv[1]; }
     return [gx, gy];
 }
+// An underground area moves as one block: all its maps take the shift most of them have, so an area crossing a
+// surface block boundary (the desert temple prison's underground) isn't torn apart. Set by computeLadderDepth.
+const layerShift = new Map();   // map -> [dx, dy]
+function rawXY(map) { const m = /^m(\d+)_(\d+)/.exec(map || ''); return m ? [+m[1], +m[2]] : null; }
 function placeOffset(map) {
-    const p = isZoneMap(map) ? zoneXY(map) : gridXY(map);
+    let p;
+    if (isZoneMap(map)) p = zoneXY(map);
+    else if (layerShift.has(map)) {
+        const r = rawXY(map), s = layerShift.get(map), mv = layoutMoves.get(map) || [0, 0];
+        p = [r[0] + s[0] + mv[0], r[1] + s[1] + mv[1]];
+    } else p = gridXY(map);
     if (!p) return null;
     const row = WORLD.yUp ? WORLD.origin[1] - p[1] : p[1] - WORLD.origin[1];
     return { x: (p[0] - WORLD.origin[0]) * WORLD.mapW, y: row * WORLD.mapH };
@@ -174,7 +183,9 @@ function rebuildZones() {
     // "mount_frostvale_agility" joins "mount_frostvale" if it's next to it and doesn't sit on top of it
     const spot = m => zoneXY(m).join(',');
     for (const z of [...zones].sort((a, b) => b.suffix.length - a.suffix.length)) {
-        const host = zones.find(h => h !== z && z.suffix.startsWith(h.suffix + '_')
+        if (/_\d+$/.test(z.suffix)) continue;   // "desert_temple_2" is another floor of desert_temple: its own place
+        const walked = h => doorLinks.some(l => !l.admin && (z.maps.includes(l.a) && h.maps.includes(l.b) || z.maps.includes(l.b) && h.maps.includes(l.a)));
+        const host = zones.find(h => h !== z && z.suffix.startsWith(h.suffix + '_') && walked(h)
             && !z.maps.some(m => h.maps.some(n => spot(n) === spot(m)))
             && z.maps.some(m => h.maps.some(n => { const a = zoneXY(m), b = zoneXY(n); return Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) <= JOIN; })));
         if (host) { host.maps.push(...z.maps); zones = zones.filter(q => q !== z); }
@@ -191,9 +202,25 @@ function rebuildZones() {
         keep.maps.push(...drop.maps); zones = zones.filter(z => z !== drop);
     }
     for (const z of zones) for (const m of z.maps) zoneOf.set(m, z.id);
+    zoneNameVer++;
     for (const p of players.values()) if (isZoneMap(p.data.map)) p.space = zoneOf.get(p.data.map);
 }
+// when two places would get the same name ("Desert" for every temple floor), the clearer name from the map's own
+// name is used instead: "Desert Temple 2", "Desert Temple Prison Under"
 function zoneName(z) {
+    if (zoneNameCache.ver !== zoneNameVer) {
+        zoneNameCache = new Map(); zoneNameCache.ver = zoneNameVer;
+        const base = new Map(zones.map(q => [q, baseZoneName(q)])), seen = new Map();
+        for (const n of base.values()) seen.set(n, (seen.get(n) || 0) + 1);
+        for (const [q, n] of base) {
+            const own = q.suffix.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+            zoneNameCache.set(q.id, seen.get(n) > 1 && q.suffix.length >= 3 ? own : n);
+        }
+    }
+    return zoneNameCache.get(z.id) || baseZoneName(z);
+}
+let zoneNameCache = new Map(), zoneNameVer = 0;
+function baseZoneName(z) {
     const counts = new Map();
     for (const m of z.maps) { const a = areaByMap.get(m); if (a) counts.set(a, (counts.get(a) || 0) + 1); }
     const best = [...counts].sort((a, b) => b[1] - a[1])[0];
@@ -1392,6 +1419,20 @@ function computeLadderDepth() {
         if (L !== byName) next.set(m, L);
     }
     ladderDepth.clear(); for (const [m, L] of next) ladderDepth.set(m, L);
+    // ---- one shift per underground area ----
+    layerShift.clear();
+    const shiftOf = m => { const g = gridXY(m, false, true), r = rawXY(m), mv = layoutMoves.get(m) || [0, 0]; return g && r ? [g[0] - r[0] - mv[0], g[1] - r[1] - mv[1]] : null; };
+    const byGroup = new Map();
+    for (const m of maps) { const g = find(m); if (!byGroup.has(g)) byGroup.set(g, []); byGroup.get(g).push(m); }
+    for (const list of byGroup.values()) {
+        if (list.length < 2) continue;
+        const votes = new Map();
+        for (const m of list) { const s = shiftOf(m); if (s) votes.set(s.join(','), (votes.get(s.join(',')) || 0) + 1); }
+        const best = [...votes].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0];
+        if (!best || votes.size < 2) continue;   // all agree already
+        const s = best[0].split(',').map(Number);
+        for (const m of list) layerShift.set(m, s);
+    }
     // ---- clashes: two areas covering the same spot on one layer ----
     offLayer.clear();
     const fromBuilding = new Set();   // reached only by a ladder from inside a building: part of that building
@@ -2697,7 +2738,7 @@ const learnedNames = new Set();
 function learnMap(map, area) {
     if (!map) return;
     learnedNames.add(map);
-    if (area && area !== 'None' && area !== 'n/a') areaByMap.set(map, area);
+    if (area && area !== 'None' && area !== 'n/a' && areaByMap.get(map) !== area) { areaByMap.set(map, area); zoneNameVer++; }
     // only once its picture really exists, so a glitched name (e.g. a half-loaded "m1013_114") never lands on the map
     const mi = getMapImage(map);
     const place = () => {
