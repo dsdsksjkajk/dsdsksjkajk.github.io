@@ -292,3 +292,7 @@ Worship teleports, scrolls, books, /stuck and deaths change your map just like a
 - **The script (4.21.0)** only counts a door if you'd reached the spot you were walking to (a door switches the map as you step on it; a teleport cast mid-walk leaves the spot tiles away). Entering a building or cave of the same map still counts as before.
 - **The website** finds teleport landing spots: a tile that "doors" from several maps land on, or from 3+ spots on one map far apart (2 if that map is 2+ maps away). A real door goes from one spot to one spot; a teleport lands on the same tile wherever you stood. Doors into a landing spot are ignored, which also cleans up ones saved before. Buildings exiting onto their own map, walks off a map edge and doors added by hand are never treated as teleports. If a real door gets ignored, add it by hand in edit mode.
 
+## Put a map somewhere else (edit mode)
+
+Click any named map (one with a word in its name) in edit mode: **put it in** lets you choose **automatic** (undo your choice), **the surface**, **its own place**, **Layer 1, 2, 3…**, or any existing **place** (Ghost Mansion, Desert Temple…), then **save**. Saved in `layout/surface/<map>` as true / false / "L2" / "P<a map in that place>"; your choice always wins over the automatic placement. Needs the latest rules.
+

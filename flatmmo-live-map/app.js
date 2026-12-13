@@ -29,7 +29,9 @@ const ladderDepth = new Map();
 // Two different areas can never really be in the same spot on one layer. When they would be (the badge shop's basement
 // and the underground farm, both "under" Mystic Vale), the weaker one is taken off the layer and gets its own place.
 const offLayer = new Set();   // map -> layer ("2", "1 sewers"…) when it differs from the guess by name
-let layoutSurface = new Map();   // map -> true (draw on the surface) / false (keep as its own place)
+// admin "put it in…": map -> true (the surface) / false (its own place) / "L2" (layer 2) / "P<map>" (the place that map is in)
+let layoutSurface = new Map();
+const putIn = map => { const v = layoutSurface.get(map); return typeof v === 'string' ? v : null; };
 const isGrid = map => GRID_RE.test(map || '') || surfaceNamed.has(map);
 const SHIFTS = C.shifts || [];
 // grid position of a map, after moving blocks that are numbered far away but really join on (config "shifts")
@@ -138,6 +140,9 @@ const ROOM_RE = new RegExp(C.roomWords || '^(inside\\d*|bank|mayor|shop|store|ho
 function layerOf(map) {
     if (UNDER[map] != null) return String(UNDER[map]);
     if (surfaceNamed.has(map)) return null;
+    const put = putIn(map);
+    if (put && put[0] === 'L') return put.slice(1);   // put on a layer by an admin
+    if (put && put[0] === 'P') return null;           // put in a place by an admin
     if (offLayer.has(map) || layoutSurface.get(map) === false) return null;   // its own place (clash, or set by an admin)
     if (ladderDepth.has(map)) return ladderDepth.get(map);
     const m = PARENT_RE.exec(map || ''); if (!m) return null;
@@ -147,7 +152,8 @@ function layerOf(map) {
     return '1';
 }
 const suffixOf = map => (PARENT_RE.exec(map || '') || [])[2] || '';
-const isZoneMap = map => !surfaceNamed.has(map) && !!parentMap(map) && !layerOf(map) && !ROOM_RE.test(suffixOf(map));
+const isZoneMap = map => { const put = putIn(map); if (put && put[0] === 'P') return true;
+    return !surfaceNamed.has(map) && !!parentMap(map) && !layerOf(map) && (!ROOM_RE.test(suffixOf(map)) || layoutSurface.get(map) === false); };
 function layerLabel(L) {
     const m = /^(\d+)\s*(.*)$/.exec(String(L));
     return m ? 'Layer ' + m[1] + (m[2] ? ' · ' + m[2][0].toUpperCase() + m[2].slice(1) : '') : 'Layer ' + L;
@@ -200,6 +206,14 @@ function rebuildZones() {
         if (zb.maps.some(m => za.maps.some(n => spot(n) === spot(m)))) continue;   // would sit on top of each other
         const [keep, drop] = za.maps.length >= zb.maps.length ? [za, zb] : [zb, za];
         keep.maps.push(...drop.maps); zones = zones.filter(z => z !== drop);
+    }
+    // maps an admin put in a place join the place that the chosen map is in
+    for (const z of [...zones]) for (const m of [...z.maps]) {
+        const put = putIn(m); if (!put || put[0] !== 'P') continue;
+        const target = zones.find(q => q !== z && q.maps.includes(put.slice(1)));
+        if (!target) continue;
+        z.maps = z.maps.filter(x => x !== m); target.maps.push(m);
+        if (!z.maps.length) zones = zones.filter(q => q !== z);
     }
     for (const z of zones) for (const m of z.maps) zoneOf.set(m, z.id);
     zoneNameVer++;
@@ -1354,7 +1368,7 @@ function edgeRaw(l) {   // the tiles alone say "walked off one edge onto the opp
 }
 function computeSurfaceNamed() {
     const next = new Set((C.surfaceMaps || []).filter(m => PARENT_RE.test(m)));
-    for (const [m, on] of layoutSurface) if (on) next.add(m);
+    for (const [m, on] of layoutSurface) if (on === true) next.add(m);
     const raw = m => { const r = /^m(\d+)_(\d+)/.exec(m); return r && [+r[1], +r[2]]; };
     for (let grew = true; grew;) {   // repeat, so a second named map further along joins on too
         grew = false;
@@ -1362,7 +1376,7 @@ function computeSurfaceNamed() {
             if (l.admin) continue;
             for (const [from, to] of [[l.a, l.b], [l.b, l.a]]) {
                 if (next.has(to) || !(GRID_RE.test(from) || next.has(from)) || !PARENT_RE.test(to)) continue;
-                if (layoutSurface.get(to) === false || layerOf(to)) continue;
+                if (layoutSurface.has(to) || layerOf(to)) continue;   // an admin decided where it goes
                 const e = from === l.a ? edgeRaw(l) : edgeRaw({ fx: l.tx, fy: l.ty, tx: l.fx, ty: l.fy });
                 const p = raw(from), q = raw(to);
                 if (!e || !p || !q || Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1])) > 1) continue;
@@ -1567,7 +1581,10 @@ function setLinks(val) {
     }
     if (computeSurfaceNamed()) { for (const l of doorLinks) l.edge = l.admin ? null : edgeDir(l); }
     computeLadderDepth();
+    // keep the places list in step with where maps belong now (an admin may have moved one)
+    for (const m of learnedNames) { const z = isZoneMap(m); if (z && !zoneMapsAll.has(m)) zoneMapsAll.add(m); else if (!z && zoneMapsAll.has(m)) zoneMapsAll.delete(m); }
     if (zoneMapsAll.size) rebuildZones();
+    for (const p of players.values()) p.space = spaceOf(p.data.map);
     for (const l of doorLinks) for (const m of [l.a, l.b]) if (GRID_RE.test(m) && !gridMaps.has(m)) learnMap(m);
     addGridMaps([...surfaceNamed]);
     const moved = computeLearned(), fixed = computeCorrections();
@@ -2395,9 +2412,9 @@ function setLayout(v) {
         layoutMobs.set(map, t);
     }
     placeIndexAt = 0;
-    layoutSurface = new Map(Object.entries(v.surface || {}).filter(([, q]) => typeof q === 'boolean'));
+    layoutSurface = new Map(Object.entries(v.surface || {}).filter(([, q]) => typeof q === 'boolean' || (typeof q === 'string' && /^(L\d{1,2}|Pm\d+_\d+(_\w+)?)$/.test(q))));
     learnedCache.clear(); computeLadderDepth.sig = null;
-    if (lastLinksVal !== null || Object.keys(layoutDoors).length || layoutSurface.size) setLinks(lastLinksVal);
+    setLinks(lastLinksVal);   // re-sort every map: where an admin put things may have changed
     rebuildRegions();
     queueMicrotask(() => { for (const p of players.values()) { const q = toSpace(p.data.map, p.data.x, p.data.y); p.from = { ...q }; p.to = { ...q }; p.disp = { ...q }; p.trail = []; } });
     renderEdit();
@@ -2525,10 +2542,17 @@ function renderEdit() {
             <div class="ed-row"><button id="edObj">pick an object…</button><span class="al-k">to hide junk like a boss's fire</span></div>
             <div class="ed-row"><button id="edDoor">add door from here</button><button id="edHide" class="danger">hide map</button><button id="edReset">reset</button></div>
             ${PARENT_RE.test(editSel) ? (() => {
-                const L = layerOf(editSel), mine = layoutSurface.has(editSel) ? ' (set by you)' : offLayer.has(editSel) ? ' (it would cover another area on its layer)' : '';
-                const state = L ? `on ${layerLabel(L)}` : surfaceNamed.has(editSel) ? 'drawn on the surface' : 'shown as its own place';
-                const btn = L || surfaceNamed.has(editSel) ? '<button id="edSurf" data-on="0">make it its own place</button>' : '<button id="edSurf" data-on="1">put it on the surface</button>';
-                return `<div class="ed-row"><span class="al-k">${esc(state + mine)}</span>${btn}${layoutSurface.has(editSel) ? '<button id="edSurfAuto">automatic</button>' : ''}</div>`;
+                const L = layerOf(editSel), put = layoutSurface.get(editSel), mine = layoutSurface.has(editSel) ? ' (set by you)' : offLayer.has(editSel) ? ' (it would cover another area on its layer)' : '';
+                const zid = zoneOf.get(editSel), zn = zid && zones.find(z => z.id === zid);
+                const state = L ? `on ${layerLabel(L)}` : surfaceNamed.has(editSel) ? 'on the surface' : zn ? `in ${zoneName(zn)}` : 'its own view';
+                const cur = put === true ? 'S' : put === false ? 'O' : typeof put === 'string' ? put : '';
+                const layers = [...new Set([...layersKnown(), '1', '2', '3'].map(x => parseInt(x)).filter(Number.isFinite))].sort((p, q) => p - q);
+                const places = zones.filter(z => !z.maps.includes(editSel)).sort((p, q) => zoneName(p).localeCompare(zoneName(q)));
+                const opt = (v, t) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`;
+                return `<div class="ed-row"><span class="al-k">${esc(state + mine)}</span></div>
+                    <div class="ed-row"><span class="al-k">put it in</span><select id="edPut">${opt('', 'automatic')}${opt('S', 'the surface')}${opt('O', 'its own place')}
+                        <optgroup label="Underground">${layers.map(n => opt('L' + n, 'Layer ' + n)).join('')}</optgroup>
+                        <optgroup label="A place">${places.map(z => opt('P' + z.maps[0], zoneName(z))).join('')}</optgroup></select><button id="edPutGo">save</button></div>`;
             })() : ''}
             ${step ? `<div class="ed-step">${esc(step)}</div>` : ''}
             <div class="al-k" style="margin-top:6px">Arrow keys move the map (Shift: whole block). Click a door (outlined) to change where it leads, redraw it or delete it.</div>`;
@@ -2537,8 +2561,11 @@ function renderEdit() {
         $('edDoor').onclick = () => { editStep = { kind: 'area', door: null }; renderEdit(); };
         $('edObj').onclick = () => { editStep = { kind: 'obj' }; renderEdit(); };
         $('edHide').onclick = () => { if (confirm(`Hide ${editSel} from the map for everyone?`)) { saveLayout({ [`layout/hidden/${keyFor(editSel)}`]: true }, 'Hidden ' + editSel); editSel = null; } };
-        if ($('edSurf')) $('edSurf').onclick = () => { const on = $('edSurf').dataset.on === '1'; saveLayout({ [`layout/surface/${keyFor(editSel)}`]: on }, on ? `${editSel} is now part of the surface` : `${editSel} is now its own place`); };
-        if ($('edSurfAuto')) $('edSurfAuto').onclick = () => saveLayout({ [`layout/surface/${keyFor(editSel)}`]: null }, 'Back to automatic');
+        if ($('edPutGo')) $('edPutGo').onclick = () => {
+            const v = $('edPut').value, key = `layout/surface/${keyFor(editSel)}`;
+            const val = v === '' ? null : v === 'S' ? true : v === 'O' ? false : v;
+            saveLayout({ [key]: val }, v === '' ? 'Back to automatic' : `Put in ${$('edPut').selectedOptions[0].textContent}`);
+        };
         $('edReset').onclick = () => { if (confirm(`Undo your moves and name for ${editSel}?`)) saveLayout({ [`layout/moves/${keyFor(editSel)}`]: null, [`layout/names/${keyFor(editSel)}`]: null }, 'Reset ' + editSel); };
     }
     $('editHidden').innerHTML = hiddenList.length ? '<div class="al-s">Hidden maps</div>' + hiddenList.map(m => `<span class="chip">${esc(m)}<button type="button" data-unhide="${esc(m)}" title="Show again">×</button></span>`).join(' ') : '';
