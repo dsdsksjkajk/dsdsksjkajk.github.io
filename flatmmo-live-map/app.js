@@ -227,18 +227,26 @@ function baseZoneName(z) {
     if (best) return best[0].replace(/\s*\(.*\)$/, '');
     return z.suffix.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
-// which surface area a place is entered from ("Everbrook", "Frostvale"…), for grouping the view menu
+// which wiki area a place belongs to ("Everbrook", "Ghost Mansion", "Atlas"…), for grouping the view menu: config
+// placeRegions first (by the maps' own words), then the area name the game gives its maps, then the nearest surface area
+const REGION_ORDER = C.placeRegionOrder || [];
+const REGION_WORDS = [[/jafa|desert/i, 'Desert'], [/frostvale|northern field/i, 'Frostvale'], [/omboko|jungle|tribe/i, 'Omboko'],
+    [/mystic vale/i, 'Mystic Vale'], [/everbrook/i, 'Everbrook'], [/ghost|phantos|haunted/i, 'Ghost Mansion'], [/atlas|reef|ocean/i, 'Atlas'],
+    [/volcan|volcky/i, 'Volcano'], [/dock haven|pier/i, 'Dock Haven'], [/pirate/i, 'Pirate Isle'], [/beach/i, 'Beach'],
+    [/evil vale|wizard/i, 'Evil Vale'], [/thie|theive/i, 'Thieves Hideout'], [/sewer/i, 'Sewer'], [/hell/i, 'Hell']];
+const regionFromWords = t => { for (const [re, r] of REGION_WORDS) if (re.test(t || '')) return r; return null; };
 function placeGroup(z) {
-    const counts = new Map();
-    for (const m of z.maps) {
+    for (const m of z.maps) for (const [re, r] of C.placeRegions || []) if (re.test(suffixOf(m))) return r;
+    const byArea = regionFromWords(zoneName(z)) || z.maps.map(m => regionFromWords(areaByMap.get(m))).find(Boolean);
+    if (byArea) return byArea;
+    for (const m of z.maps) {   // the surface area it's entered from
         const p = parentMap(m); if (!p) continue;
         let a = areaByMap.get(p);
         if (!a) { const q = gridXY(p); let bd = Infinity;
             for (const g of gridMaps) { const n = areaByMap.get(g); if (!n) continue; const r = gridXY(g), d = Math.max(Math.abs(q[0] - r[0]), Math.abs(q[1] - r[1])); if (d < bd && d <= 2) { bd = d; a = n; } } }
-        if (a) { a = a.replace(/^Town:\s*/, '').replace(/\s*\(.*\)$/, ''); counts.set(a, (counts.get(a) || 0) + 1); }
+        const r = regionFromWords(a); if (r) return r;
     }
-    const best = [...counts].sort((x, y) => y[1] - x[1])[0];
-    return best ? best[0] : 'Elsewhere';
+    return 'Elsewhere';
 }
 function addGridMaps(list) {
     let added = false;
@@ -1972,7 +1980,10 @@ const EVENT_INFO = {
 };
 let sightings = new Map(), sightSeen = null;
 const sightName = s => s.label || (EVENT_INFO[s.kind] || {}).name || titleCase(s.name);
-const sightFresh = (s, now = Date.now()) => !s.gone && now - s.t < (EVENT_INFO[s.kind] || { fresh: 10 * 60e3 }).fresh;
+// only one meteor falls at a time, so only the newest one counts
+let newestMeteor = null;
+const sightFresh = (s, now = Date.now()) => !s.gone && now - s.t < (EVENT_INFO[s.kind] || { fresh: 10 * 60e3 }).fresh
+    && !(s.kind === 'meteor' && newestMeteor && newestMeteor !== s.id);
 function setSightings(val) {
     const next = new Map();
     for (const [id, v] of Object.entries(val || {})) {
@@ -1990,6 +2001,8 @@ function setSightings(val) {
     }
     sightSeen = new Map([...(sightSeen || []), ...[...next.values()].map(s => [s.id, s.t])]);
     sightings = next;
+    const met = [...next.values()].filter(s => s.kind === 'meteor' && !s.gone).sort((p, q) => q.t - p.t)[0];
+    newestMeteor = met ? met.id : null;
     renderSightings();
 }
 function goToSighting(s) {
@@ -2657,7 +2670,8 @@ function drawViewMenu() {
             // folded groups by the surface area they're in; the one you're looking at opens by itself
             const groups = new Map();
             for (const it of D.places) { if (!groups.has(it.group)) groups.set(it.group, []); groups.get(it.group).push(it); }
-            const names = [...groups.keys()].sort((x, y) => (x === 'Elsewhere') - (y === 'Elsewhere') || x.localeCompare(y));
+            const rank = g => { const i = REGION_ORDER.indexOf(g); return g === 'Elsewhere' ? 1e9 : i < 0 ? 1e6 : i; };   // the wiki's order
+            const names = [...groups.keys()].sort((x, y) => rank(x) - rank(y) || x.localeCompare(y));
             for (const g of names) {
                 const list = groups.get(g).sort((x, y) => (y.n > 0) - (x.n > 0) || x.label.localeCompare(y.label));
                 const open = vmOpen.has(g) || list.some(it => it.id === viewSpace);

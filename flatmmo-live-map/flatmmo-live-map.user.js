@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.18.0
+// @version      4.18.2
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -28,7 +28,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.18.0';
+    const VERSION = '4.18.2';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -602,6 +602,18 @@
     const sightSent = new Map();   // id -> time reported
     const sightHere = new Map();   // id -> { map, last, v, gone } for events reported this visit
     let sightQueue = [], sightLast = 0;
+    // Arriving on a map: events saved for it that we don't see within 12 s are marked gone too (the alien left, the
+    // meteor moved on while nobody was looking). Aliens and evil trees count as still there within 4 tiles of the spot.
+    let visit = { map: null }, recentSights = [];   // recentSights: every event saved in the last 2 hours (refreshed per map)
+    async function loadVisit(v) {
+        try {
+            const token = await A.getToken();
+            const r = await fetch(`${DB}/world/sightings.json?auth=${token}&orderBy=%22t%22&startAt=${Date.now() - 2 * 3600e3}`);
+            const all = r.ok ? (await r.json()) || {} : {};
+            recentSights = Object.entries(all).filter(([, q]) => q && q.kind && !q.gone).map(([id, q]) => ({ id, q }));
+            v.cands = recentSights.filter(c => c.q.map === v.map);
+        } catch (e) { v.cands = []; }
+    }
     function lookForSightings() {
         if (paused || updateRequired || !lastSent) return;
         const s = readState(); if (!s || s.map === 'unknown') return;
@@ -620,6 +632,19 @@
             const x = Math.round(Number(o.x)), y = Math.round(Number(o.y)); if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
             found.push({ id: `${s.map}_${hit.ev.kind}_${x}_${y}`, kind: hit.ev.kind, name: hit.n, label: hit.ev.label(hit.n), x, y, hp: 0, mhp: 0 });
         }
+        if (visit.map !== s.map) { visit = { map: s.map, at: now, cands: null, seen: [], done: false }; loadVisit(visit); }
+        for (const f of found) visit.seen.push({ kind: f.kind, x: f.x, y: f.y });
+        if (visit.seen.length > 400) visit.seen = visit.seen.slice(-400);
+        if (!visit.done && visit.cands && now - visit.at > 12000 && objs.length) {
+            visit.done = true;
+            for (const { id, q } of visit.cands) {
+                const R = q.kind === 'alien' || q.kind === 'evil_tree' ? 4 : 1;
+                if (visit.seen.some(f => f.kind === q.kind && Math.abs(f.x - q.x) <= R && Math.abs(f.y - q.y) <= R)) continue;
+                if (sightHere.has(id) || sightQueue.some(x => x.id === id)) continue;
+                sightQueue.push({ id, v: { t: SV, map: q.map, x: +q.x || 0, y: +q.y || 0, kind: q.kind, name: String(q.name || q.kind).replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || q.kind,
+                    label: String(q.label || '').replace(/[^A-Za-z0-9_. -]/g, '').slice(0, 40), hp: Math.max(0, +q.hp || 0), mhp: Math.max(0, +q.mhp || 0), gone: true, by } });
+            }
+        }
         for (const f of found) {
             const id = f.id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
             const v = { t: SV, map: s.map, x: Math.max(-5, Math.min(200, f.x)), y: Math.max(-5, Math.min(200, f.y)), kind: f.kind,
@@ -631,6 +656,19 @@
             if (!changed && (now - (sightSent.get(id) || 0) < 60000 || sightQueue.some(q => q.id === id))) continue;
             sightQueue = sightQueue.filter(q => q.id !== id);
             sightQueue.push({ id, v });
+
+        }
+        // only one meteor falls at a time: seeing one means every other meteor saved is gone
+        const meteorHere = found.find(f => f.kind === 'meteor');
+        if (meteorHere) {
+            const keep = meteorHere.id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+            for (const c of recentSights) {
+                if (c.q.kind !== 'meteor' || c.id === keep || c.q.gone) continue;
+                c.q.gone = true;
+                sightQueue = sightQueue.filter(x => x.id !== c.id);
+                sightQueue.push({ id: c.id, v: { t: SV, map: c.q.map, x: +c.q.x || 0, y: +c.q.y || 0, kind: 'meteor', name: String(c.q.name || 'meteor').replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'meteor',
+                    label: String(c.q.label || '').replace(/[^A-Za-z0-9_. -]/g, '').slice(0, 40), hp: 0, mhp: 0, gone: true, by } });
+            }
         }
         // gone: reported on this map, not seen for 12 s while we're still here (and the map's objects have loaded)
         for (const [id, h] of sightHere) {

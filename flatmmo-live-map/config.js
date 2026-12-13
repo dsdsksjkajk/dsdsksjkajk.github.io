@@ -81,6 +81,23 @@ window.LIVE_CONFIG = {
   ],
   // Named areas to show together as one (their maps line up once moved by "shifts").
   zoneJoin: { phantos: 'ghost_mansion' },
+  // Which wiki area each place (its own view in the menu) belongs to, for grouping the view menu. Groups follow
+  // flatmmo.wiki's Areas list, in its order. Each rule: [pattern on the map's word(s), area]. First match wins; places
+  // no rule matches go by the area name the game gives them (e.g. "Jafa Outpost Tavern" -> Desert), then "Elsewhere".
+  placeRegionOrder: ['Everbrook', 'Ghost Mansion', 'Mystic Vale', 'Beach', 'Thieves Hideout', 'Hell', 'Omboko', 'Sewer',
+    'Pirate Isle', 'Frostvale', 'Desert', 'Volcano', 'Dock Haven', 'Atlas', 'Evil Vale'],
+  placeRegions: [
+    [/^(ghost_mansion|phantos.*|haunted_woods|haunted_bridge|under_cemetery)$/, 'Ghost Mansion'],   // reached from Everbrook Cemetery
+    [/^(f\d+|trapdoor|ledge|great_plains)$/, 'Evil Vale'],   // the Wizard Tower (floors 1-9), its trapdoor and the ledge, east of Mystic Vale
+    [/ocean_floor|vortex|atlas/, 'Atlas'],                   // the underwater reef and Atlas town
+    [/^(below_\d+.*|volcky|volcano.*)$/, 'Volcano'],
+    [/^(well|darkcave|dungeon|jungle.*)$/, 'Omboko'],          // the well leads down to the Omboko dungeon
+    [/^(desert.*|agility|c|bundle_reward)$/, 'Desert'],
+    [/^(nf|mount_frostvale.*)$/, 'Frostvale'],
+    [/^(badges.*|dresser|magic_shop|general_store|under_light|witch.*)$/, 'Mystic Vale'],
+    [/^(everbrook_jail|inside_basement|sky|bull|secret_forest|chef.*)$/, 'Everbrook'],   // taverns go by their area name (Everbrook / Jafa Outpost)
+    [/thieves|theives/, 'Thieves Hideout'],
+  ],
   // outdoor maps that have a word in their name but are just the next bit of the surface (found on their own when
   // players walk into them across a map edge; list them here to be sure, or use "put it on the surface" in edit mode)
   surfaceMaps: ['m1013_970_bundle_reward', 'm1010_970_c'],   // either side of Jafa outpost, open after a quest
