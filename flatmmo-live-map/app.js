@@ -1842,7 +1842,7 @@ function updateTip() {
 const AL_KEY = 'dsLiveMap_alerts';
 let AL = { friends: [], places: [], offline: false, sound: true, desktop: false };
 try { AL = Object.assign(AL, JSON.parse(localStorage.getItem(AL_KEY) || '{}')); } catch (e) { /* storage blocked: alerts for this visit only */ }
-if (!Array.isArray(AL.events)) AL.events = AL.shiny || AL.boss ? ['meteor', 'alien', 'evil_tree', 'bondfire'] : [];   // was "shiny / boss spotted"
+if (!Array.isArray(AL.events)) AL.events = AL.shiny || AL.boss ? ['meteor', 'alien', 'evil_tree', 'bondfire', 'storm'] : [];   // was "shiny / boss spotted"
 delete AL.shiny; delete AL.boss;
 const saveAL = () => { try { localStorage.setItem(AL_KEY, JSON.stringify(AL)); } catch (e) { /* fine */ } renderAlerts(); };
 const lc = s => String(s || '').trim().toLowerCase();
@@ -1977,6 +1977,7 @@ const EVENT_INFO = {
     alien:     { name: 'Alien',     fresh: 6 * 60e3,  col: '#7CE38B', icon: '👽' },
     evil_tree: { name: 'Evil tree', fresh: 20 * 60e3, col: '#FF7B7B', icon: '🌳' },
     bondfire:  { name: 'Bondfire',  fresh: 30 * 60e3, col: '#FFB347', icon: '🔥' },
+    storm:     { name: 'Super storm', fresh: 30 * 60e3, col: '#9FB8FF', icon: '⛈' },
 };
 let sightings = new Map(), sightSeen = null;
 const sightName = s => s.label || (EVENT_INFO[s.kind] || {}).name || titleCase(s.name);
@@ -2018,7 +2019,7 @@ function renderSightings() {
     sightBtn.classList.toggle('on', fresh > 0);
     if (sightPanel.hidden) return;
     const el = $('sightList'); el.innerHTML = '';
-    if (!list.length) { el.innerHTML = '<div class="al-k">No meteors, aliens, evil trees or bondfire seen in the last 2 hours.</div>'; return; }
+    if (!list.length) { el.innerHTML = '<div class="al-k">No world events seen in the last 2 hours.</div>'; return; }
     list.sort((p, q) => sightFresh(q, now) - sightFresh(p, now) || q.t - p.t);
     for (const s of list.slice(0, 60)) {
         const b = document.createElement('button'); b.type = 'button';

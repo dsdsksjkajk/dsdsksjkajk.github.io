@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.18.2
+// @version      4.19.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -28,7 +28,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.18.2';
+    const VERSION = '4.19.0';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -583,7 +583,7 @@
 
     /* ---------------- sightings: world events ----------------
        Things that turn up for everyone and are worth walking to: meteors (and gem meteors), the alien that can break
-       out of one, evil trees (each one separately) and the bondfire. Bosses and shinies are left out on purpose: a boss
+       out of one, evil trees (each one separately), the bondfire and the super storm. Bosses and shinies are left out on purpose: a boss
        is different for everyone, and a shiny belongs to whoever found it. Each event on your screen goes to
        world/sightings (what, where, who saw it) at most once a minute; when one disappears while you're on its map (a
        meteor moves on, the alien leaves) it's marked gone, so nobody walks to an empty spot. Mobs and map objects both count. */
@@ -592,6 +592,8 @@
         { kind: 'alien', re: /^alien(?!_fossil)/, label: () => 'Alien' },
         { kind: 'evil_tree', re: /evil_tree/, label: () => 'Evil tree' },
         { kind: 'bondfire', re: /bon_?d?_?fire/, label: f => /unlit|_out\b|_off\b|dead|empty|ash/.test(f) ? 'Bondfire (out)' : 'Bondfire' },
+        // the super storm: the "Climb to Storm Event" way up in Everbrook, and the Giant Cloud up in the event sky maps
+        { kind: 'storm', re: /storm_event|event_storm|super_storm|giant_cloud/, label: f => /giant_cloud/.test(f) ? 'Super storm (Giant Cloud)' : 'Super storm' },
     ];
     const NOT_EVENT = /_pet$|logs?$|artifact|fossil|scroll|pickaxe|fragment|nest|teleport|key$/;
     const norm = v => String(v || '').toLowerCase().replace(/\(.*?\)/g, '').trim().replace(/[\s-]+/g, '_').replace(/[^a-z0-9_]/g, '');
@@ -628,7 +630,10 @@
         }
         const objs = g(() => map_objects, []) || [];
         for (const o of objs) {
-            const hit = o && eventOf(o.filename); if (!hit) continue;
+            if (!o) continue;
+            let hit = eventOf(o.filename);
+            if (!hit) { try { hit = eventOf(...Object.values(o).filter(v => typeof v === 'string').slice(0, 12)); } catch (e) { /* odd object */ } }
+            if (!hit) continue;
             const x = Math.round(Number(o.x)), y = Math.round(Number(o.y)); if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
             found.push({ id: `${s.map}_${hit.ev.kind}_${x}_${y}`, kind: hit.ev.kind, name: hit.n, label: hit.ev.label(hit.n), x, y, hp: 0, mhp: 0 });
         }
@@ -641,8 +646,14 @@
                 const R = q.kind === 'alien' || q.kind === 'evil_tree' ? 4 : 1;
                 if (visit.seen.some(f => f.kind === q.kind && Math.abs(f.x - q.x) <= R && Math.abs(f.y - q.y) <= R)) continue;
                 if (sightHere.has(id) || sightQueue.some(x => x.id === id)) continue;
-                sightQueue.push({ id, v: { t: SV, map: q.map, x: +q.x || 0, y: +q.y || 0, kind: q.kind, name: String(q.name || q.kind).replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || q.kind,
-                    label: String(q.label || '').replace(/[^A-Za-z0-9_. -]/g, '').slice(0, 40), hp: Math.max(0, +q.hp || 0), mhp: Math.max(0, +q.mhp || 0), gone: true, by } });
+                const goneRec = (gid, g) => sightQueue.push({ id: gid, v: { t: SV, map: g.map, x: +g.x || 0, y: +g.y || 0, kind: g.kind, name: String(g.name || g.kind).replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || g.kind,
+                    label: String(g.label || '').replace(/[^A-Za-z0-9_. -]/g, '').slice(0, 40), hp: Math.max(0, +g.hp || 0), mhp: Math.max(0, +g.mhp || 0), gone: true, by } });
+                goneRec(id, q); q.gone = true;
+                // the way up to the storm is gone: the whole storm is over, the Giant Cloud up in the sky too
+                if (q.kind === 'storm' && !found.some(f => f.kind === 'storm')) for (const c of recentSights) {
+                    if (c.q.kind !== 'storm' || c.q.gone || c.id === id || sightQueue.some(x => x.id === c.id)) continue;
+                    c.q.gone = true; goneRec(c.id, c.q);
+                }
             }
         }
         for (const f of found) {
@@ -1027,7 +1038,7 @@
         mq('.ttl').textContent = `${s.area || placeOf(s.map)} (${s.tx}, ${s.ty})`;
         const fresh = miniSights.filter(q => now - q.t < 600000).sort((a, b) => b.t - a.t)[0];
         mq('.foot').innerHTML = fresh ? `<b>✦ ${String(fresh.label || fresh.name).replace(/[<>&]/g, '')}</b> · ${placeOf(fresh.map).replace(/[<>&]/g, '')} · ${Math.max(1, Math.round((now - fresh.t) / 60000))}m ago`
-            : 'no meteors, aliens, evil trees or bondfire seen in the last 10 min';
+            : 'no world events seen in the last 10 min';
     }
     setInterval(drawMini, 100);
 

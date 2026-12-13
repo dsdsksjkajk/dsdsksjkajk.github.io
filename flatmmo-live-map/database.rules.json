@@ -189,7 +189,7 @@
             ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_ -]{1,30}$/)"
           },
           "kind": {
-            ".validate": "newData.isString() && newData.val().matches(/^(meteor|alien|evil_tree|bondfire)$/)"
+            ".validate": "newData.isString() && newData.val().matches(/^(meteor|alien|evil_tree|bondfire|storm)$/)"
           },
           "gone": {
             ".validate": "newData.isBoolean()"
