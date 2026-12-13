@@ -264,7 +264,7 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
 </div>
 <div id="sightPanel" class="panel" hidden>
   <div class="al-h"><b>Sightings</b><button type="button" id="sightClose" aria-label="Close">×</button></div>
-  <div class="al-k" style="margin:0 0 8px">Shiny NPCs and bosses seen by players with the script, last 2 hours.</div>
+  <div class="al-k" style="margin:0 0 8px">Meteors, aliens, evil trees and the bondfire, seen by players with the script in the last 2 hours. Faded ones are probably over.</div>
   <div id="sightList"></div>
 </div>
 <div id="alerts" class="panel" hidden>
@@ -276,8 +276,11 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <div id="alPlaces" class="al-list"></div>
   <form id="alPlaceForm" class="al-add"><input id="alPlaceIn" list="alPlaceNames" placeholder="e.g. Everbrook, Hell 2" autocomplete="off" spellcheck="false"><button type="submit">watch</button></form>
   <label class="al-o"><input type="checkbox" id="alOffline"> also when friends go offline</label>
-  <label class="al-o"><input type="checkbox" id="alShiny"> shiny NPC spotted anywhere</label>
-  <label class="al-o"><input type="checkbox" id="alBoss"> boss spotted anywhere</label>
+  <div class="al-s">World events <span>(spotted anywhere)</span></div>
+  <label class="al-o"><input type="checkbox" data-alev="meteor"> ☄ meteor</label>
+  <label class="al-o"><input type="checkbox" data-alev="alien"> 👽 alien</label>
+  <label class="al-o"><input type="checkbox" data-alev="evil_tree"> 🌳 evil tree</label>
+  <label class="al-o"><input type="checkbox" data-alev="bondfire"> 🔥 bondfire</label>
   <label class="al-o"><input type="checkbox" id="alSound"> sound</label>
   <label class="al-o"><input type="checkbox" id="alDesktop"> desktop notifications (when this tab is in the background)</label>
   <div class="al-k">Alerts work while this page is open. Your list is saved in this browser.</div>
@@ -296,11 +299,11 @@ h1{margin:0 0 4px;font:700 22px/1.15 'JetBrains Mono',ui-monospace,Menlo,monospa
   <button id="heat" type="button" title="Where players spend the most time today (everyone the scripts can see, not only script users)">heat</button>
   <button id="follow" type="button" class="on" title="Keep the camera on the selected player">follow</button>
   <button id="editBtn" type="button" hidden title="Edit the map (admins only)">edit</button>
-  <button id="sightBtn" type="button" title="Shiny NPCs and bosses players have seen recently">sightings</button>
+  <button id="sightBtn" type="button" title="Meteors, aliens, evil trees and the bondfire players have seen recently">sightings</button>
   <button id="alertsBtn" type="button" title="Alerts: friends coming online, players arriving at places">alerts</button>
 </div>
 
-<script src="config.js?v=55"></script>
-<script type="module" src="app.js?v=55"></script>
+<script src="config.js?v=59"></script>
+<script type="module" src="app.js?v=59"></script>
 </body>
 </html>

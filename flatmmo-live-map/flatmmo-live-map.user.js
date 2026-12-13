@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.17.1
+// @version      4.18.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -28,7 +28,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.17.1';
+    const VERSION = '4.18.0';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -450,7 +450,7 @@
             await remove('world/live', Object.keys(await byTime('world/live', now - LIVE_STALE_MS)));
             // 2. players gone for two weeks (never yourself)
             await remove('players', Object.keys(await byTime('players', now - PLAYER_GONE_MS)).filter(k => k !== keyFor(myName)));
-            // 3. shiny / boss sightings older than a day
+            // 3. world event sightings older than a day
             await remove('world/sightings', Object.keys(await byTime('world/sightings', now - 864e5)));
             // 2b. crowd heatmap days older than 3 days
             const days = Object.keys(await get('crowd.json?shallow=true')), cutoffDay = new Date(now - 3 * 864e5).toISOString().slice(0, 10), oldCrowd = {};
@@ -581,32 +581,64 @@
     }
     for (const [key, list] of Object.entries(doorBook)) if (list.some(q => !q.sent || q.n >= q.sent * 2)) doorDirty.add(key);
 
-    /* ---------------- sightings: shiny NPCs and bosses ----------------
-       Any shiny NPC or boss on your screen is reported to world/sightings (what, where, who saw it), at most once a
-       minute per NPC, so everyone on the website can see "recent sightings" and get alerts. */
-    const BOSSES = new Set(['deranged_mage', 'ghostly_deranged_mage', 'silkfang', 'giant_flufflare', 'noctyrix', 'mad_priest',
-        'warroot', 'not_so_retired_pirate', 'zebeth', 'volcky', 'evil_tree', 'bull']);   // from flatmmo.wiki "Boss Monsters"
+    /* ---------------- sightings: world events ----------------
+       Things that turn up for everyone and are worth walking to: meteors (and gem meteors), the alien that can break
+       out of one, evil trees (each one separately) and the bondfire. Bosses and shinies are left out on purpose: a boss
+       is different for everyone, and a shiny belongs to whoever found it. Each event on your screen goes to
+       world/sightings (what, where, who saw it) at most once a minute; when one disappears while you're on its map (a
+       meteor moves on, the alien leaves) it's marked gone, so nobody walks to an empty spot. Mobs and map objects both count. */
+    const EVENTS = [
+        { kind: 'meteor', re: /meteor/, label: f => /gem/.test(f) ? 'Gem meteor' : 'Meteor' },
+        { kind: 'alien', re: /^alien(?!_fossil)/, label: () => 'Alien' },
+        { kind: 'evil_tree', re: /evil_tree/, label: () => 'Evil tree' },
+        { kind: 'bondfire', re: /bon_?d?_?fire/, label: f => /unlit|_out\b|_off\b|dead|empty|ash/.test(f) ? 'Bondfire (out)' : 'Bondfire' },
+    ];
+    const NOT_EVENT = /_pet$|logs?$|artifact|fossil|scroll|pickaxe|fragment|nest|teleport|key$/;
     const norm = v => String(v || '').toLowerCase().replace(/\(.*?\)/g, '').trim().replace(/[\s-]+/g, '_').replace(/[^a-z0-9_]/g, '');
-    const sightSent = new Map();   // npc id -> time reported
+    const eventOf = (...names) => {
+        for (const n of names.map(norm)) { if (!n || NOT_EVENT.test(n)) continue; const ev = EVENTS.find(q => q.re.test(n)); if (ev) return { ev, n }; }
+        return null;
+    };
+    const sightSent = new Map();   // id -> time reported
+    const sightHere = new Map();   // id -> { map, last, v, gone } for events reported this visit
     let sightQueue = [], sightLast = 0;
     function lookForSightings() {
         if (paused || updateRequired || !lastSent) return;
         const s = readState(); if (!s || s.map === 'unknown') return;
         const ts = g(() => TILE_SIZE, 64) || 64, now = Date.now();
+        const by = String(s.name).replace(/[^A-Za-z0-9_ -]/g, '').slice(0, 30) || 'someone';
+        const found = [];
         for (const n of Object.values(g(() => npcs, {}) || {})) {
             if (!n || n.is_hidden) continue;
-            const boss = BOSSES.has(norm(n.name)) || BOSSES.has(norm(n.label));
-            const shiny = !!n.is_shiny;
-            if (!boss && !shiny) continue;
-            const id = (s.map + '_' + String(n.uuid)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
-            if (now - (sightSent.get(id) || 0) < 60000 || sightQueue.some(q => q.id === id)) continue;
-            sightQueue.push({ id, v: {
-                t: SV, map: s.map, x: Math.round(n.client_x / ts), y: Math.round(n.client_y / ts),
-                name: String(n.name).replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || 'npc',
-                label: String(n.label || '').replace(/[^A-Za-z0-9_. -]/g, '').slice(0, 40),
-                shiny, boss, hp: Math.max(0, parseInt(n.hp, 10) || 0), mhp: Math.max(0, parseInt(n.max_hp, 10) || 0),
-                by: String(s.name).replace(/[^A-Za-z0-9_ -]/g, '').slice(0, 30) || 'someone',
-            } });
+            const hit = eventOf(n.name, n.label); if (!hit) continue;
+            found.push({ id: s.map + '_' + String(n.uuid), kind: hit.ev.kind, name: norm(n.name) || hit.ev.kind, label: hit.ev.label(hit.n),
+                x: Math.round(n.client_x / ts), y: Math.round(n.client_y / ts), hp: parseInt(n.hp, 10) || 0, mhp: parseInt(n.max_hp, 10) || 0 });
+        }
+        const objs = g(() => map_objects, []) || [];
+        for (const o of objs) {
+            const hit = o && eventOf(o.filename); if (!hit) continue;
+            const x = Math.round(Number(o.x)), y = Math.round(Number(o.y)); if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+            found.push({ id: `${s.map}_${hit.ev.kind}_${x}_${y}`, kind: hit.ev.kind, name: hit.n, label: hit.ev.label(hit.n), x, y, hp: 0, mhp: 0 });
+        }
+        for (const f of found) {
+            const id = f.id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+            const v = { t: SV, map: s.map, x: Math.max(-5, Math.min(200, f.x)), y: Math.max(-5, Math.min(200, f.y)), kind: f.kind,
+                name: String(f.name).replace(/[^A-Za-z0-9_]/g, '').slice(0, 40) || f.kind, label: f.label.replace(/[^A-Za-z0-9_. -]/g, '').slice(0, 40),
+                hp: Math.max(0, f.hp), mhp: Math.max(0, f.mhp), by };
+            const was = sightHere.get(id);
+            sightHere.set(id, { map: s.map, last: now, v, gone: false });
+            const changed = was && (was.gone || was.v.label !== v.label);   // came back, or the bondfire went out / was lit
+            if (!changed && (now - (sightSent.get(id) || 0) < 60000 || sightQueue.some(q => q.id === id))) continue;
+            sightQueue = sightQueue.filter(q => q.id !== id);
+            sightQueue.push({ id, v });
+        }
+        // gone: reported on this map, not seen for 12 s while we're still here (and the map's objects have loaded)
+        for (const [id, h] of sightHere) {
+            if (h.map !== s.map) { sightHere.delete(id); continue; }
+            if (h.gone || now - h.last < 12000 || !objs.length) continue;
+            h.gone = true;
+            sightQueue = sightQueue.filter(q => q.id !== id);
+            sightQueue.push({ id, v: { ...h.v, t: SV, gone: true, by } });
         }
         if (sightQueue.length > 20) sightQueue = sightQueue.slice(-20);
     }
@@ -825,7 +857,7 @@
 
     /* ---------------- mini-map (in the game) ----------------
        A small map in a corner: your map and its neighbours, you, players and monsters near you (straight from the game),
-       doors players have mapped, and recent shiny / boss sightings. It doesn't keep a connection open (Firebase's free
+       doors players have mapped, and recent world events (meteors, aliens, evil trees, bondfire). It doesn't keep a connection open (Firebase's free
        plan only allows 100 at once): doors are fetched once per map, sightings once a minute. Off until you turn it on
        (panel button or Alt+M); drag it by its top bar. */
     const MINI_KEY = 'dsLiveMap_mini';
@@ -897,7 +929,7 @@
         } catch (e) { doorsFor.delete(map); }
     }
     async function fetchSightings() {
-        try { const v = (await pubGet('world/sightings', `&orderBy=${encodeURIComponent('"t"')}&startAt=${Date.now() - 600000}`)) || {}; miniSights = Object.values(v).filter(q => q && q.map); }
+        try { const v = (await pubGet('world/sightings', `&orderBy=${encodeURIComponent('"t"')}&startAt=${Date.now() - 600000}`)) || {}; miniSights = Object.values(v).filter(q => q && q.map && q.kind && !q.gone); }
         catch (e) { /* next minute */ }
     }
     setInterval(() => { if (mini.on && !document.hidden) fetchSightings(); }, 60000);
@@ -948,7 +980,7 @@
         const now = Date.now();
         for (const q of miniSights) {
             const t = tiles.find(tt => tt[0] === q.map); if (!t || now - q.t > 600000) continue;
-            const [x, y] = scr(t[1] + q.x + .5, t[2] + q.y + .5), col = q.boss ? '#FF7B7B' : '#E8A33D', r = 6;
+            const [x, y] = scr(t[1] + q.x + .5, t[2] + q.y + .5), col = '#E8A33D', r = 6;
             mctx.fillStyle = col; mctx.beginPath();
             for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * .45 : r; mctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
             mctx.closePath(); mctx.fill();
@@ -956,8 +988,8 @@
         dot(cx, cy, 4, '#E8A33D', '#0E1013');   // you
         mq('.ttl').textContent = `${s.area || placeOf(s.map)} (${s.tx}, ${s.ty})`;
         const fresh = miniSights.filter(q => now - q.t < 600000).sort((a, b) => b.t - a.t)[0];
-        mq('.foot').innerHTML = fresh ? `<b>${fresh.boss ? '☠' : '✦'} ${fresh.shiny ? 'shiny ' : ''}${String(fresh.label || fresh.name).replace(/[<>&]/g, '')}</b> · ${placeOf(fresh.map).replace(/[<>&]/g, '')} · ${Math.max(1, Math.round((now - fresh.t) / 60000))}m ago`
-            : 'no shiny or boss sightings in the last 10 min';
+        mq('.foot').innerHTML = fresh ? `<b>✦ ${String(fresh.label || fresh.name).replace(/[<>&]/g, '')}</b> · ${placeOf(fresh.map).replace(/[<>&]/g, '')} · ${Math.max(1, Math.round((now - fresh.t) / 60000))}m ago`
+            : 'no meteors, aliens, evil trees or bondfire seen in the last 10 min';
     }
     setInterval(drawMini, 100);
 

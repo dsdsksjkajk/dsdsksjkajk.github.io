@@ -77,8 +77,23 @@ function learnedShift(gx, gy) {
     return v;
 }
 // where a named map (zone / underground) goes, in the same coordinates as the surface
+// A named place (its own view) only needs its maps right relative to each other, and their own numbers already are.
+// Surface shifts (desert, island, docks…) would pull neighbours apart where they cross a block boundary
+// (m1009_976_desert_temple and m1009_977_desert_temple_2), so places only take shifts written for their name, and hand moves.
+function zoneXY(map) {
+    const m = /^m(\d+)_(\d+)(?:_(.+))?$/.exec(map || '');
+    if (!m) return null;
+    let gx = +m[1], gy = +m[2];
+    const suffix = m[3] || '';
+    for (const s of SHIFTS) {
+        if (!s.suffix || s.suffix !== suffix) continue;
+        if (gx >= s.x[0] && gx <= s.x[1] && gy >= s.y[0] && gy <= s.y[1]) { gx += s.dx || 0; gy += s.dy || 0; break; }
+    }
+    const mv = layoutMoves.get(map); if (mv) { gx += mv[0]; gy += mv[1]; }
+    return [gx, gy];
+}
 function placeOffset(map) {
-    const p = gridXY(map);
+    const p = isZoneMap(map) ? zoneXY(map) : gridXY(map);
     if (!p) return null;
     const row = WORLD.yUp ? WORLD.origin[1] - p[1] : p[1] - WORLD.origin[1];
     return { x: (p[0] - WORLD.origin[0]) * WORLD.mapW, y: row * WORLD.mapH };
@@ -149,7 +164,7 @@ function rebuildZones() {
         const parent = new Map(list.map(m => [m, m]));
         const find = m => { while (parent.get(m) !== m) m = parent.get(m); return m; };
         for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-            const a = gridXY(list[i]), b = gridXY(list[j]);
+            const a = zoneXY(list[i]), b = zoneXY(list[j]);
             if (Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) <= JOIN) parent.set(find(list[j]), find(list[i]));
         }
         const groups = new Map();
@@ -157,12 +172,23 @@ function rebuildZones() {
         for (const maps of groups.values()) zones.push({ id: 'Z:' + maps[0], suffix, maps });
     }
     // "mount_frostvale_agility" joins "mount_frostvale" if it's next to it and doesn't sit on top of it
-    const spot = m => gridXY(m).join(',');
+    const spot = m => zoneXY(m).join(',');
     for (const z of [...zones].sort((a, b) => b.suffix.length - a.suffix.length)) {
         const host = zones.find(h => h !== z && z.suffix.startsWith(h.suffix + '_')
             && !z.maps.some(m => h.maps.some(n => spot(n) === spot(m)))
-            && z.maps.some(m => h.maps.some(n => { const a = gridXY(m), b = gridXY(n); return Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) <= JOIN; })));
+            && z.maps.some(m => h.maps.some(n => { const a = zoneXY(m), b = zoneXY(n); return Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) <= JOIN; })));
         if (host) { host.maps.push(...z.maps); zones = zones.filter(q => q !== z); }
+    }
+    // players walked straight across a map edge from one place into another: whatever the names, it's one place
+    for (const l of doorLinks) {
+        if (l.admin || !edgeRaw(l)) continue;
+        const za = zones.find(z => z.maps.includes(l.a)), zb = zones.find(z => z.maps.includes(l.b));
+        if (!za || !zb || za === zb) continue;
+        const p = zoneXY(l.a), q = zoneXY(l.b);
+        if (Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1])) > 1) continue;
+        if (zb.maps.some(m => za.maps.some(n => spot(n) === spot(m)))) continue;   // would sit on top of each other
+        const [keep, drop] = za.maps.length >= zb.maps.length ? [za, zb] : [zb, za];
+        keep.maps.push(...drop.maps); zones = zones.filter(z => z !== drop);
     }
     for (const z of zones) for (const m of z.maps) zoneOf.set(m, z.id);
     for (const p of players.values()) if (isZoneMap(p.data.map)) p.space = zoneOf.get(p.data.map);
@@ -262,6 +288,20 @@ function img(url) {
     return i.complete && !i.bad && i.naturalWidth ? i : null;
 }
 // names with unusual characters arrive encoded by the script ('_x2d_' is '-')
+// admin hides (layout/objects/<map or "all">/<picture> = "x" for every one, or "x.y,x.y" for those spots): for junk that
+// players' scripts recorded, like a boss's fire attack, and that they'd otherwise keep saving again
+let layoutObjs = new Map(), layoutVer = 0;
+const objKey = f => keyFor(f).replace(/[^A-Za-z0-9_-]/g, '_');
+const objsCache = new Map();
+function objsFor(map) {
+    const raw = objectsByMap.get(map); if (!raw) return raw;
+    const ed = layoutObjs.get(map), all = layoutObjs.get('all'); if (!ed && !all) return raw;
+    const c = objsCache.get(map); if (c && c.raw === raw && c.ver === layoutVer) return c.out;
+    const gone = (e, ob) => e && (e === 'x' || e.has(ob.x + '.' + ob.y));
+    const out = raw.filter(ob => { const k = objKey(ob.f); return !gone(ed && ed.get(k), ob) && !gone(all && all.get(k), ob); });
+    objsCache.set(map, { raw, ver: layoutVer, out });
+    return out;
+}
 function parseObjects(str) {
     return String(str || '').split(';').filter(Boolean).map(r => { const [f, x, y, layers] = r.split('|'); return { f: String(f).replace(/_x([0-9a-f]{1,4})_/g, (m, h) => String.fromCharCode(parseInt(h, 16))), x: +x, y: +y, layers: layers || 'l' }; });
 }
@@ -526,6 +566,16 @@ function parseMobs(str) {
         return { name, label: label || '', mhp: +mhp || 0, flags: flags || '', pts: String(spots || '').split(',').filter(Boolean).slice(0, 10).map(s => { const [x, y] = s.split('.').map(Number); return { x, y }; }).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y)) };
     }).filter(m => /^[A-Za-z0-9_.-]{1,40}$/.test(m.name || '') && !isPet(m.name) && m.pts.length);
 }
+// admin edits (layout/mobs/<map>/<name> = "x" to delete it there, or "x.y,x.y" for its spots), always over what scripts saved
+let layoutMobs = new Map();   // map -> Map(name -> 'x' | [{x, y}])
+function mobsFor(map) {
+    const saved = mobsByMap.get(map) || [], ed = layoutMobs.get(map);
+    if (!ed) return saved;
+    const out = [];
+    for (const m of saved) { const e = ed.get(m.name); if (e === 'x') continue; out.push(e ? { ...m, pts: e, edited: true } : m); }
+    for (const [name, e] of ed) if (e !== 'x' && !saved.some(m => m.name === name)) out.push({ name, label: '', mhp: 0, flags: '', pts: e, edited: true });
+    return out.filter(m => m.pts.length);
+}
 function setMobs(val) {
     mobsByMap.clear();
     for (const [k, v] of Object.entries(val || {})) if (v) mobsByMap.set(k, parseMobs(v));
@@ -567,7 +617,7 @@ function placeLabel(map) {
 let placeIndex = [], placeIndexAt = 0;
 function buildPlaceIndex() {
     const out = [], group = new Map();
-    for (const [map, objs] of objectsByMap) for (const ob of objs) {
+    for (const map of objectsByMap.keys()) for (const ob of objsFor(map)) {
         if (SKIP_OBJ.test(ob.f)) continue;
         const name = prettyObj(ob.f), k = 'o|' + name + '|' + map;
         let e = group.get(k);
@@ -583,7 +633,7 @@ function buildPlaceIndex() {
             tags: m.name.replace(/_/g, ' ') + ' npc' + (fight ? ' mob monster fight combat enemy' : ' person') + (agg ? ' aggressive' : ''),
             map, pts: m.pts.map(p => ({ x: p.x, y: p.y, npc: true })) });
     };
-    for (const [map, list] of mobsByMap) for (const m of list) addMob(map, m);
+    for (const map of new Set([...mobsByMap.keys(), ...layoutMobs.keys()])) for (const m of mobsFor(map)) addMob(map, m);
     for (const [map, list] of npcSeen) for (const [name, p] of list) if (!mobKey.has(map + '|' + name) && !isPet(name))
         addMob(map, { name, label: p.label || '', mhp: p.mhp || 0, flags: p.flags || '', pts: [{ x: Math.round(p.x), y: Math.round(p.y) }] });
     // areas: town / area names from the game, grouped; plus layers and named zones from the dropdown
@@ -1064,7 +1114,7 @@ const fresh = live => live && Date.now() - live.t < 15000;
 function drawObjects(scene, layer) {
     const z = cam.zoom / PX_PER_TILE, want = layer[0];
     for (const { map, o } of scene) {
-        const objs = objectsByMap.get(map); if (!objs) continue;
+        const objs = objsFor(map); if (!objs) continue;
         if (!inView(o.x - 4, o.y - 4, WORLD.mapW + 8, WORLD.mapH + 8)) continue;
         for (const ob of objs) {
             if (!ob.layers.includes(want)) continue;
@@ -1099,7 +1149,7 @@ function drawMobSpots(scene) {   // remembered mobs, faded, on maps nobody with 
     const z = cam.zoom / PX_PER_TILE;
     for (const { map } of scene) {
         const live = liveByMap.get(map), liveNow = fresh(live) ? live.npcs : [];
-        for (const m of mobsByMap.get(map) || []) {
+        for (const m of mobsFor(map)) {
             const im = img(`${IMG_BASE}npcs/${m.name}_stand1.png`);
             for (const p of m.pts) {
                 // a live one of the same kind close by is the real thing: skip the remembered spot under it
@@ -1418,6 +1468,7 @@ function setLinks(val) {
     }
     if (computeSurfaceNamed()) { for (const l of doorLinks) l.edge = l.admin ? null : edgeDir(l); }
     computeLadderDepth();
+    if (zoneMapsAll.size) rebuildZones();
     for (const l of doorLinks) for (const m of [l.a, l.b]) if (GRID_RE.test(m) && !gridMaps.has(m)) learnMap(m);
     addGridMaps([...surfaceNamed]);
     const moved = computeLearned(), fixed = computeCorrections();
@@ -1535,7 +1586,7 @@ function doorName(l) {
     const name = destName(l.b);
     if (!/^inside$/i.test(name)) return name;
     let best = null, bd = 2.6;
-    for (const ob of objectsByMap.get(l.a) || []) {
+    for (const ob of objsFor(l.a) || []) {
         if (SKIP_OBJ.test(ob.f)) continue;
         const im = img(`${IMG_BASE}objects/${ob.f}1_lower.png`);
         const w = im ? im.naturalWidth / PX_PER_TILE : 1, h = im ? im.naturalHeight / PX_PER_TILE : 1;
@@ -1580,7 +1631,7 @@ function drawDoors(scene) {
             if (seen.has(map + id)) continue; seen.add(map + id);
             spots.push({ l, fx, fy, w: l.w || 1, h: l.h || 1 });
         }
-        for (const ob of objectsByMap.get(map) || []) {   // ladders / holes / stairs nobody has mapped yet
+        for (const ob of objsFor(map) || []) {   // ladders / holes / stairs nobody has mapped yet
             if (!ENTRANCE_RE.test(ob.f) || known.some(l => { const [fx, fy] = doorSpot(l); return Math.abs(fx - ob.x) <= 2 && Math.abs(fy - ob.y) <= 2; })) continue;
             const im = img(`${IMG_BASE}objects/${ob.f}1_lower.png`);
             const w = im ? im.naturalWidth / PX_PER_TILE : 1, h = im ? im.naturalHeight / PX_PER_TILE : 1;
@@ -1742,6 +1793,8 @@ function updateTip() {
 const AL_KEY = 'dsLiveMap_alerts';
 let AL = { friends: [], places: [], offline: false, sound: true, desktop: false };
 try { AL = Object.assign(AL, JSON.parse(localStorage.getItem(AL_KEY) || '{}')); } catch (e) { /* storage blocked: alerts for this visit only */ }
+if (!Array.isArray(AL.events)) AL.events = AL.shiny || AL.boss ? ['meteor', 'alien', 'evil_tree', 'bondfire'] : [];   // was "shiny / boss spotted"
+delete AL.shiny; delete AL.boss;
 const saveAL = () => { try { localStorage.setItem(AL_KEY, JSON.stringify(AL)); } catch (e) { /* fine */ } renderAlerts(); };
 const lc = s => String(s || '').trim().toLowerCase();
 const isFriend = n => AL.friends.includes(lc(n));
@@ -1836,7 +1889,7 @@ function renderAlerts() {
     if (!AL.friends.length) fl.innerHTML = '<span class="none">No friends yet.</span>';
     for (const w of AL.places) pl.appendChild(chip(titleCase(w), false, () => { AL.places = AL.places.filter(q => q !== w); saveAL(); }));
     if (!AL.places.length) pl.innerHTML = '<span class="none">No places watched.</span>';
-    $('alShiny').checked = !!AL.shiny; $('alBoss').checked = !!AL.boss;
+    for (const b of document.querySelectorAll('[data-alev]')) b.checked = AL.events.includes(b.dataset.alev);
     $('alOffline').checked = AL.offline; $('alSound').checked = AL.sound; $('alDesktop').checked = AL.desktop && 'Notification' in window && Notification.permission === 'granted';
     $('alNames').innerHTML = [...players.values()].map(p => `<option value="${esc(p.data.name)}">`).join('');
     const names = new Set([...areaByMap.values()].map(a => a.replace(/^Town:\s*/i, '')));
@@ -1852,8 +1905,7 @@ $('alPlaceForm').onsubmit = e => {
     $('alPlaceIn').value = '';
 };
 $('alOffline').onchange = e => { AL.offline = e.target.checked; saveAL(); };
-$('alShiny').onchange = e => { AL.shiny = e.target.checked; saveAL(); };
-$('alBoss').onchange = e => { AL.boss = e.target.checked; saveAL(); };
+for (const b of document.querySelectorAll('[data-alev]')) b.onchange = () => { AL.events = [...document.querySelectorAll('[data-alev]')].filter(q => q.checked).map(q => q.dataset.alev); saveAL(); };
 $('alSound').onchange = e => { AL.sound = e.target.checked; saveAL(); if (AL.sound) beep(); };
 $('alDesktop').onchange = async e => {
     if (!e.target.checked) { AL.desktop = false; return saveAL(); }
@@ -1866,26 +1918,34 @@ $('alDesktop').onchange = async e => {
 
 
 // ---------- Sightings ----------
-// world/sightings/<map_npc id> = { t, map, x, y, name, label, shiny, boss, hp, mhp, by }: shiny NPCs and bosses players'
-// scripts saw (each NPC at most once a minute; the same NPC keeps the same entry). Shown for 2 hours, marked on the
-// map for 10 minutes, and can raise alerts.
-const SIGHT_KEEP_MS = 2 * 3600e3, SIGHT_FRESH_MS = 10 * 60e3;
+// world/sightings/<id> = { t, map, x, y, kind, name, label, hp, mhp, by, gone }: world events players' scripts saw:
+// meteors, aliens, evil trees and the bondfire (never bosses or shinies: a boss is different for everyone, and a shiny
+// belongs to whoever found it). Each stays "fresh" (marked on the map, counted on the button) about as long as it
+// really lasts, unless a script saw it leave. Kept in the list for 2 hours.
+const SIGHT_KEEP_MS = 2 * 3600e3;
+const EVENT_INFO = {
+    meteor:    { name: 'Meteor',    fresh: 65 * 60e3, col: '#E8A33D', icon: '☄' },
+    alien:     { name: 'Alien',     fresh: 6 * 60e3,  col: '#7CE38B', icon: '👽' },
+    evil_tree: { name: 'Evil tree', fresh: 20 * 60e3, col: '#FF7B7B', icon: '🌳' },
+    bondfire:  { name: 'Bondfire',  fresh: 30 * 60e3, col: '#FFB347', icon: '🔥' },
+};
 let sightings = new Map(), sightSeen = null;
-const sightName = s => s.label || titleCase(s.name);
+const sightName = s => s.label || (EVENT_INFO[s.kind] || {}).name || titleCase(s.name);
+const sightFresh = (s, now = Date.now()) => !s.gone && now - s.t < (EVENT_INFO[s.kind] || { fresh: 10 * 60e3 }).fresh;
 function setSightings(val) {
     const next = new Map();
     for (const [id, v] of Object.entries(val || {})) {
-        if (!v || typeof v.map !== 'string') continue;
-        next.set(id, { id, map: v.map, x: +v.x || 0, y: +v.y || 0, name: String(v.name || 'npc'), label: String(v.label || ''), shiny: !!v.shiny, boss: !!v.boss,
+        if (!v || typeof v.map !== 'string' || !EVENT_INFO[v.kind]) continue;   // old boss / shiny reports are ignored
+        next.set(id, { id, map: v.map, x: +v.x || 0, y: +v.y || 0, kind: v.kind, name: String(v.name || v.kind), label: String(v.label || ''), gone: !!v.gone,
             hp: +v.hp || 0, mhp: +v.mhp || 0, by: String(v.by || ''), t: (v.t || 0) - serverOffset });
     }
     // alerts for ones that are new (or came back after a long gap) since the last update
     if (sightSeen) for (const s of next.values()) {
         const old = sightSeen.get(s.id);
-        if (old && s.t - old < SIGHT_FRESH_MS) continue;
+        if (s.gone || old && s.t - old < 10 * 60e3) continue;
         if (Date.now() - s.t > 5 * 60e3) continue;
-        if ((s.shiny && AL.shiny) || (s.boss && AL.boss))
-            alertNow(`${s.boss ? '☠' : '✦'} ${s.shiny ? 'Shiny ' : ''}${sightName(s)} spotted`, `${placeLabel(s.map)} (${s.x}, ${s.y}) · seen by ${s.by}`, () => goToSighting(s));
+        if (AL.events.includes(s.kind))
+            alertNow(`${EVENT_INFO[s.kind].icon} ${sightName(s)} spotted`, `${placeLabel(s.map)} (${s.x}, ${s.y}) · seen by ${s.by}`, () => goToSighting(s));
     }
     sightSeen = new Map([...(sightSeen || []), ...[...next.values()].map(s => [s.id, s.t])]);
     sightings = next;
@@ -1899,16 +1959,17 @@ sightBtn.onclick = () => { sightPanel.hidden = !sightPanel.hidden; if (!sightPan
 $('sightClose').onclick = () => { sightPanel.hidden = true; };
 function renderSightings() {
     const now = Date.now(), list = [...sightings.values()].filter(s => now - s.t < SIGHT_KEEP_MS).sort((a, b) => b.t - a.t);
-    const fresh = list.filter(s => now - s.t < SIGHT_FRESH_MS).length;
+    const fresh = list.filter(s => sightFresh(s, now)).length;
     sightBtn.textContent = fresh ? `sightings · ${fresh}` : 'sightings';
     sightBtn.classList.toggle('on', fresh > 0);
     if (sightPanel.hidden) return;
     const el = $('sightList'); el.innerHTML = '';
-    if (!list.length) { el.innerHTML = '<div class="al-k">Nothing seen in the last 2 hours.</div>'; return; }
+    if (!list.length) { el.innerHTML = '<div class="al-k">No meteors, aliens, evil trees or bondfire seen in the last 2 hours.</div>'; return; }
+    list.sort((p, q) => sightFresh(q, now) - sightFresh(p, now) || q.t - p.t);
     for (const s of list.slice(0, 60)) {
         const b = document.createElement('button'); b.type = 'button';
-        b.className = 'sight' + (now - s.t > SIGHT_FRESH_MS ? ' old' : '');
-        b.innerHTML = `<b>${esc(sightName(s))}</b>${s.shiny ? '<span class="tag shiny">shiny</span>' : ''}${s.boss ? '<span class="tag boss">boss</span>' : ''}
+        b.className = 'sight' + (sightFresh(s, now) ? '' : ' old');
+        b.innerHTML = `<b>${EVENT_INFO[s.kind].icon} ${esc(sightName(s))}</b>${s.gone ? '<span class="tag">gone</span>' : ''}
             <small>${esc(placeLabel(s.map))} (${s.x}, ${s.y}) · ${ago(now - s.t)}</small><small>seen by ${esc(s.by)}${s.mhp ? ` · hp ${s.hp}/${s.mhp}` : ''} · <span class="wl" role="link">wiki ↗</span></small>`;
         b.onclick = ev => { if (ev.target.classList.contains('wl')) { window.open(wikiUrl(s.name), '_blank', 'noopener'); return; } goToSighting(s); };
         el.appendChild(b);
@@ -1918,10 +1979,10 @@ setInterval(renderSightings, 5000);
 function drawSightings() {
     const now = Date.now(), k = (now % 1500) / 1500;
     for (const s of sightings.values()) {
-        if (now - s.t > SIGHT_FRESH_MS || spaceOf(s.map) !== viewSpace) continue;
+        if (!sightFresh(s, now) || spaceOf(s.map) !== viewSpace) continue;
         const p = toSpace(s.map, s.x + .5, s.y + .5);
         if (!inView(p.x - 2, p.y - 2, 4, 4)) continue;
-        const [x, y] = toScreen(p.x, p.y), col = s.boss ? '#FF7B7B' : ACCENT, r = Math.max(6, Math.min(14, cam.zoom * .25));
+        const [x, y] = toScreen(p.x, p.y), col = EVENT_INFO[s.kind].col, r = Math.max(6, Math.min(14, cam.zoom * .25));
         ctx.strokeStyle = col; ctx.lineWidth = 2;
         ctx.globalAlpha = 1 - k; ctx.beginPath(); ctx.arc(x, y, r + k * 22, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
         ctx.fillStyle = col; ctx.beginPath();   // a little star
@@ -1929,7 +1990,7 @@ function drawSightings() {
         ctx.closePath(); ctx.fill();
         if (cam.zoom >= 10) {
             ctx.font = SUB_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-            const t = (s.shiny ? 'shiny ' : '') + sightName(s), w = ctx.measureText(t).width + 10;
+            const t = sightName(s), w = ctx.measureText(t).width + 10;
             ctx.fillStyle = 'rgba(14,16,19,.85)'; roundRect(x - w / 2, y - r - 22, w, 16, 5); ctx.fill();
             ctx.fillStyle = col; ctx.fillText(t, x, y - r - 8);
         }
@@ -2155,7 +2216,7 @@ const wikiUrl = name => `https://flatmmo.wiki/index.php?title=Special:Search&go=
 function objectHovers(scene) {
     if (cam.zoom < 10) return;
     for (const { map, o } of scene) {
-        const objs = objectsByMap.get(map); if (!objs || !o) continue;
+        const objs = objsFor(map); if (!objs || !o) continue;
         if (!inView(o.x - 4, o.y - 4, WORLD.mapW + 8, WORLD.mapH + 8)) continue;
         for (const ob of objs) {
             if (SKIP_OBJ.test(ob.f) || !tagsFor(ob.f)) continue;
@@ -2201,6 +2262,22 @@ function setLayout(v) {
     layoutNames = new Map(Object.entries(v.names || {}).map(([k, q]) => [k, String(q)]));
     layoutHidden = new Set(Object.keys(v.hidden || {}).filter(k => v.hidden[k] === true));
     layoutDoors = v.doors || {};
+    layoutObjs = new Map(); layoutVer++;
+    for (const [map, files] of Object.entries(v.objects || {})) {
+        const t = new Map();
+        for (const [k, s] of Object.entries(files || {})) if (typeof s === 'string') t.set(k, s === 'x' ? 'x' : new Set(s.split(',').filter(Boolean)));
+        layoutObjs.set(map, t);
+    }
+    layoutMobs = new Map();
+    for (const [map, types] of Object.entries(v.mobs || {})) {
+        const t = new Map();
+        for (const [name, s] of Object.entries(types || {})) {
+            if (s === 'x') t.set(name, 'x');
+            else if (typeof s === 'string') t.set(name, s.split(',').filter(Boolean).map(q => { const [x, y] = q.split('.').map(Number); return { x, y }; }).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y)));
+        }
+        layoutMobs.set(map, t);
+    }
+    placeIndexAt = 0;
     layoutSurface = new Map(Object.entries(v.surface || {}).filter(([, q]) => typeof q === 'boolean'));
     learnedCache.clear(); computeLadderDepth.sig = null;
     if (lastLinksVal !== null || Object.keys(layoutDoors).length || layoutSurface.size) setLinks(lastLinksVal);
@@ -2209,6 +2286,8 @@ function setLayout(v) {
     renderEdit();
 }
 let editMode = false, editSel = null, editStep = null, editHover = null, editHoverTile = null;
+let editMob = null;
+let editObj = null;   // { map, f, x, y }: a map object being hidden   // { map, name, i }: a remembered mob spot being edited
 async function checkAdmin() {
     let flag = null; try { flag = localStorage.getItem('dsLiveMap_admin'); } catch (e) { /* no storage */ }
     if (!flag || !fb) return;
@@ -2235,6 +2314,72 @@ async function saveLayout(updates, msg) {
     try { await fb.update(fb.ref(fb.db), updates); alertNow(msg, 'Saved for everyone.', null, true, 3000); }
     catch (e) { alertNow("Couldn't save", String(e.message || e), null, true, 6000); }
 }
+// ---- mobs in edit mode ----
+function mobAt(hit) {   // the remembered mob spot under a tile (its picture may be taller/wider than one tile)
+    if (!hit) return null;
+    for (const m of mobsFor(hit.map)) {
+        const im = img(`${IMG_BASE}npcs/${m.name}_stand1.png`);
+        const w = im ? Math.max(1, Math.round(im.naturalWidth / PX_PER_TILE)) : 1, h = im ? Math.max(1, Math.round(im.naturalHeight / PX_PER_TILE)) : 1;
+        const i = m.pts.findIndex(p => hit.tx >= p.x && hit.tx < p.x + w && hit.ty > p.y - h && hit.ty <= p.y);
+        if (i >= 0) return { map: hit.map, name: m.name, i };
+    }
+    return null;
+}
+const mobSel = () => editMob && mobsFor(editMob.map).find(m => m.name === editMob.name);
+const ptsStr = pts => pts.slice(0, 20).map(p => p.x + '.' + p.y).join(',');
+function saveMobPts(pts, msg) {
+    const key = `layout/mobs/${keyFor(editMob.map)}/${keyFor(editMob.name)}`;
+    saveLayout({ [key]: pts.length ? ptsStr(pts) : 'x' }, msg);
+}
+function moveMob(dx, dy) {
+    const m = mobSel(); if (!m || !m.pts[editMob.i]) return;
+    const pts = m.pts.map((p, j) => j === editMob.i ? { x: p.x + dx, y: p.y + dy } : p);
+    saveMobPts(pts, 'Mob moved');
+}
+function renderMobEdit() {
+    const m = mobSel();
+    if (!m) { editMob = null; return renderEdit(); }
+    const p = m.pts[editMob.i] || m.pts[0], ed = layoutMobs.get(editMob.map), mine = ed && ed.has(editMob.name);
+    $('editBody').innerHTML = `<div class="ed-id"><b>${esc(m.label || titleCase(m.name))}</b> <span class="al-k">${esc(m.name)} · ${esc(placeLabel(editMob.map))}${mine ? ' · edited by you' : ''}</span></div>
+        <div class="al-k">spot ${editMob.i + 1} of ${m.pts.length} at (${p.x}, ${p.y})</div>
+        <div class="ed-row"><span class="al-k">nudge</span><button data-mm="-1,0">←</button><button data-mm="0,-1">↑</button><button data-mm="0,1">↓</button><button data-mm="1,0">→</button><button id="emMove">move this spot…</button></div>
+        <div class="ed-row"><button id="emDelSpot" class="danger">delete this spot</button><button id="emDelAll" class="danger">delete it from this map</button>${mine ? '<button id="emReset">reset</button>' : ''}</div>
+        ${editStep && editStep.kind === 'mob' ? `<div class="ed-step">Click where this ${esc(m.label || titleCase(m.name))} should stand, on the same map. (Esc cancels)</div>` : ''}
+        <div class="al-k" style="margin-top:6px">Arrow keys nudge it, Delete removes the spot. Your edits always win over what players' scripts record. Reset goes back to what they recorded.</div>`;
+    for (const b of $('editBody').querySelectorAll('[data-mm]')) b.onclick = () => { const [dx, dy] = b.dataset.mm.split(',').map(Number); moveMob(dx, dy); };
+    $('emMove').onclick = () => { editStep = { kind: 'mob' }; renderMobEdit(); };
+    $('emDelSpot').onclick = () => { const pts = m.pts.filter((q, j) => j !== editMob.i); saveMobPts(pts, pts.length ? 'Spot deleted' : `${m.label || m.name} removed here`); editMob.i = 0; if (!pts.length) editMob = null; };
+    $('emDelAll').onclick = () => { if (!confirm(`Remove ${m.label || m.name} from ${placeLabel(editMob.map)} for everyone?`)) return; saveLayout({ [`layout/mobs/${keyFor(editMob.map)}/${keyFor(editMob.name)}`]: 'x' }, `${m.label || m.name} removed here`); editMob = null; };
+    if ($('emReset')) $('emReset').onclick = () => saveLayout({ [`layout/mobs/${keyFor(editMob.map)}/${keyFor(editMob.name)}`]: null }, 'Back to what players recorded');
+}
+function objAt(hit) {   // the smallest object picture covering the clicked tile
+    if (!hit) return null;
+    let best = null, bestA = Infinity;
+    for (const ob of objsFor(hit.map) || []) {
+        const im = img(`${IMG_BASE}objects/${ob.f}1_lower.png`) || img(`${IMG_BASE}objects/${ob.f}1_upper.png`);
+        const w = im ? Math.max(1, Math.round(im.naturalWidth / PX_PER_TILE)) : 1, h = im ? Math.max(1, Math.round(im.naturalHeight / PX_PER_TILE)) : 1;
+        if (hit.tx >= ob.x && hit.tx < ob.x + w && hit.ty >= ob.y && hit.ty < ob.y + h && w * h < bestA) { best = { map: hit.map, f: ob.f, x: ob.x, y: ob.y, w, h }; bestA = w * h; }
+    }
+    return best;
+}
+function renderObjEdit() {
+    const o = editObj, k = objKey(o.f), here = (layoutObjs.get(o.map) || new Map()).get(k), every = (layoutObjs.get('all') || new Map()).get(k);
+    const count = (objectsByMap.get(o.map) || []).filter(q => q.f === o.f).length;
+    $('editBody').innerHTML = `<div class="ed-id"><b>${esc(titleCase(String(o.f).replace(/_/g, ' ')))}</b> <span class="al-k">${esc(o.f)} at (${o.x}, ${o.y}) · ${esc(placeLabel(o.map))}</span></div>
+        <div class="ed-row"><button id="eoOne" class="danger">hide this one</button>${count > 1 ? `<button id="eoMap" class="danger">hide all ${count} on this map</button>` : ''}<button id="eoAll" class="danger">hide everywhere</button></div>
+        <div class="ed-row">${here || every ? '<button id="eoReset">show again</button>' : ''}<button id="eoBack">back to the map</button></div>
+        <div class="al-k" style="margin-top:6px">For things players' scripts saved that aren't really there, like a boss's fire. Hidden ones stay hidden even when scripts save them again.</div>`;
+    const path = m => `layout/objects/${m}/${k}`;
+    $('eoOne').onclick = () => {
+        const cur = here instanceof Set ? [...here] : [];
+        if (!cur.includes(o.x + '.' + o.y)) cur.push(o.x + '.' + o.y);
+        saveLayout({ [path(keyFor(o.map))]: cur.slice(-50).join(',') }, 'Hidden'); editObj = null; renderEdit();
+    };
+    if ($('eoMap')) $('eoMap').onclick = () => { saveLayout({ [path(keyFor(o.map))]: 'x' }, `All ${o.f} hidden here`); editObj = null; renderEdit(); };
+    $('eoAll').onclick = () => { if (!confirm(`Hide every "${o.f}" on every map, for everyone?`)) return; saveLayout({ [path('all')]: 'x' }, `${o.f} hidden everywhere`); editObj = null; renderEdit(); };
+    if ($('eoReset')) $('eoReset').onclick = () => { saveLayout({ [path(keyFor(o.map))]: null, [path('all')]: null }, 'Shown again'); editObj = null; renderEdit(); };
+    $('eoBack').onclick = () => { editObj = null; renderEdit(); };
+}
 function blockOf(map) { const r = regions.find(q => q.id === regionOf.get(map)); return r ? r.maps : [map]; }
 function moveSel(dx, dy, block) {
     if (!editSel) return;
@@ -2247,17 +2392,20 @@ function renderEdit() {
     if (!editMode) { el.hidden = true; return; }
     el.hidden = false;
     const hiddenList = [...layoutHidden].sort();
-    const step = !editStep ? '' : editStep.kind === 'area'
+    if (editMob) { renderMobEdit(); $('editHidden').innerHTML = ''; return; }
+    if (editObj) { renderObjEdit(); $('editHidden').innerHTML = ''; return; }
+    const step = !editStep ? '' : editStep.kind === 'obj' ? `Click an object on ${editSel} (the smallest one under the mouse is picked). (Esc cancels)` : editStep.kind === 'area'
         ? (editStep.first ? `Now click the opposite corner of the door (or the same tile again for a 1-tile door). (Esc cancels)` : `Click one corner of the door on ${editStep.door ? editStep.door.a : editSel}. (Esc cancels)`)
         : `Door from (${editStep.fx}, ${editStep.fy})${(editStep.w || 1) > 1 || (editStep.h || 1) > 1 ? `, ${editStep.w}×${editStep.h}` : ''}: now click where it comes out, on any map. Use the dropdown or doors to get there. (Esc cancels)`;
     if (!editSel) {
-        $('editBody').innerHTML = step ? `<div class="ed-step">${esc(step)}</div>` : `<div class="al-k">Click a map to edit it, or a door (outlined) to edit the door.</div>`;
+        $('editBody').innerHTML = step ? `<div class="ed-step">${esc(step)}</div>` : `<div class="al-k">Click a map to edit it, a door (outlined) to edit the door, or a faded mob to move or delete it.</div>`;
     } else {
         const [mx, my] = layoutMoves.get(editSel) || [0, 0], n = blockOf(editSel).length;
         $('editBody').innerHTML = `<div class="ed-id"><b>${esc(editSel)}</b> <span class="al-k">${esc(placeLabel(editSel))}${mx || my ? ` · moved ${mx}, ${my}` : ''}</span></div>
             <form id="edName" class="al-add"><input id="edNameIn" placeholder="name shown on the map" maxlength="40" value="${esc(layoutNames.get(editSel) || '')}"><button type="submit">rename</button></form>
             <div class="ed-row"><span class="al-k">move</span><button data-mv="-1,0">←</button><button data-mv="0,1">↑</button><button data-mv="0,-1">↓</button><button data-mv="1,0">→</button>
               <label class="al-o" style="margin:0"><input type="checkbox" id="edBlock"> whole block (${n})</label></div>
+            <div class="ed-row"><button id="edObj">pick an object…</button><span class="al-k">to hide junk like a boss's fire</span></div>
             <div class="ed-row"><button id="edDoor">add door from here</button><button id="edHide" class="danger">hide map</button><button id="edReset">reset</button></div>
             ${PARENT_RE.test(editSel) ? (() => {
                 const L = layerOf(editSel), mine = layoutSurface.has(editSel) ? ' (set by you)' : offLayer.has(editSel) ? ' (it would cover another area on its layer)' : '';
@@ -2270,6 +2418,7 @@ function renderEdit() {
         $('edName').onsubmit = e => { e.preventDefault(); const v = $('edNameIn').value.trim().slice(0, 40); saveLayout({ [`layout/names/${keyFor(editSel)}`]: v || null }, v ? 'Renamed' : 'Name removed'); };
         for (const b of el.querySelectorAll('[data-mv]')) b.onclick = () => { const [dx, dy] = b.dataset.mv.split(',').map(Number); moveSel(dx, WORLD.yUp ? dy : -dy, $('edBlock').checked); };
         $('edDoor').onclick = () => { editStep = { kind: 'area', door: null }; renderEdit(); };
+        $('edObj').onclick = () => { editStep = { kind: 'obj' }; renderEdit(); };
         $('edHide').onclick = () => { if (confirm(`Hide ${editSel} from the map for everyone?`)) { saveLayout({ [`layout/hidden/${keyFor(editSel)}`]: true }, 'Hidden ' + editSel); editSel = null; } };
         if ($('edSurf')) $('edSurf').onclick = () => { const on = $('edSurf').dataset.on === '1'; saveLayout({ [`layout/surface/${keyFor(editSel)}`]: on }, on ? `${editSel} is now part of the surface` : `${editSel} is now its own place`); };
         if ($('edSurfAuto')) $('edSurfAuto').onclick = () => saveLayout({ [`layout/surface/${keyFor(editSel)}`]: null }, 'Back to automatic');
@@ -2302,8 +2451,21 @@ function editTap(x, y) {
         saveLayout(up, `Door: ${placeLabel(s.a)} → ${placeLabel(hit.map)}`);
         renderEdit(); return;
     }
+    if (editStep && editStep.kind === 'mob') {
+        const m = mobSel(); editStep = null;
+        if (!m || !hit || hit.map !== editMob.map) { alertNow('Click on ' + placeLabel(editMob.map), 'A mob spot stays on its own map.', null, true, 3000); renderEdit(); return; }
+        saveMobPts(m.pts.map((p, j) => j === editMob.i ? { x: hit.tx, y: hit.ty } : p), 'Mob moved');
+        renderEdit(); return;
+    }
+    if (editStep && editStep.kind === 'obj') {
+        const ob = hit && hit.map === editSel && objAt(hit);
+        if (!ob) { alertNow('No object there', 'Click an object on ' + editSel + ', or press Esc.', null, true, 3000); return; }
+        editStep = null; editObj = ob; renderEdit(); return;
+    }
+    const mob = showMobs && mobAt(hit);
+    if (mob) { editMob = mob; editObj = null; editSel = null; renderEdit(); return; }
     const door = doorAt(x, y); if (door) return openDoorCard(door, x, y);
-    editSel = hit ? hit.map : null; renderEdit();
+    editMob = null; editObj = null; editSel = hit ? hit.map : null; renderEdit();
 }
 function drawEdit(scene) {
     if (!editMode) return;
@@ -2316,6 +2478,22 @@ function drawEdit(scene) {
     };
     if (editHover && editHover !== editSel) box(editHover, [6, 5], 'rgba(232,163,61,.6)', 1.5);
     if (editSel) box(editSel, [], ACCENT, 3);
+    if (editObj) {
+        const q = scene.find(s => s.map === editObj.map);
+        if (q && q.o) { const [x0, y0] = toScreen(q.o.x + editObj.x, q.o.y + editObj.y), [x1, y1] = toScreen(q.o.x + editObj.x + editObj.w, q.o.y + editObj.y + editObj.h); ctx.strokeStyle = '#e0605a'; ctx.lineWidth = 2.5; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); }
+    }
+    const m = mobSel();
+    if (m && m.pts[editMob.i]) {
+        const q = scene.find(s => s.map === editMob.map);
+        if (q && q.o) {
+            const p = m.pts[editMob.i], [x0, y0] = toScreen(q.o.x + p.x, q.o.y + p.y), [x1, y1] = toScreen(q.o.x + p.x + 1, q.o.y + p.y + 1);
+            ctx.strokeStyle = ACCENT; ctx.lineWidth = 2.5; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+            if (editStep && editStep.kind === 'mob' && editHoverTile && editHoverTile.map === editMob.map) {
+                const [a0, b0] = toScreen(q.o.x + editHoverTile.tx, q.o.y + editHoverTile.ty), [a1, b1] = toScreen(q.o.x + editHoverTile.tx + 1, q.o.y + editHoverTile.ty + 1);
+                ctx.setLineDash([5, 4]); ctx.strokeRect(a0, b0, a1 - a0, b1 - b0); ctx.setLineDash([]);
+            }
+        }
+    }
     const rect = (map, fx, fy, w, h, fill) => {
         const q = scene.find(s => s.map === map); if (!q || !q.o) return;
         const [x0, y0] = toScreen(q.o.x + fx, q.o.y + fy), [x1, y1] = toScreen(q.o.x + fx + w, q.o.y + fy + h);
@@ -2334,11 +2512,13 @@ $('editBtn').onclick = () => {
     if (editMode) stopFollow();
     renderEdit();
 };
-$('editClose').onclick = () => { editMode = false; editStep = null; $('editBtn').classList.remove('on'); renderEdit(); };
+$('editClose').onclick = () => { editMode = false; editStep = null; editMob = null; editObj = null; $('editBtn').classList.remove('on'); renderEdit(); };
 addEventListener('keydown', e => {
     if (!editMode || /INPUT|TEXTAREA/.test((document.activeElement || {}).tagName || '')) return;
     if (e.key === 'Escape' && editStep) { editStep = null; renderEdit(); return; }
     const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
+    if (k && editMob) { e.preventDefault(); moveMob(k[0], -k[1]); return; }   // tile rows go down the screen
+    if ((e.key === 'Delete' || e.key === 'Backspace') && editMob) { e.preventDefault(); const d = $('emDelSpot'); if (d) d.click(); return; }
     if (k && editSel) { e.preventDefault(); moveSel(k[0], WORLD.yUp ? k[1] : -k[1], e.shiftKey); }
 });
 

@@ -160,7 +160,7 @@
         ],
         "$id": {
           ".write": "auth != null && (newData.exists() || data.child('t').val() < now - 86400000)",
-          ".validate": "$id.matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.hasChildren(['t', 'map', 'x', 'y', 'name']) && newData.child('t').val() === now && newData.parent().parent().parent().child('throttle').child(auth.uid).child('sight').val() === now",
+          ".validate": "$id.matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.hasChildren(['t', 'map', 'x', 'y', 'name', 'kind']) && newData.child('t').val() === now && newData.parent().parent().parent().child('throttle').child(auth.uid).child('sight').val() === now",
           "t": {
             ".validate": "newData.isNumber()"
           },
@@ -179,12 +179,6 @@
           "label": {
             ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_. -]{0,40}$/)"
           },
-          "shiny": {
-            ".validate": "newData.isBoolean()"
-          },
-          "boss": {
-            ".validate": "newData.isBoolean()"
-          },
           "hp": {
             ".validate": "newData.isNumber() && newData.val() >= 0"
           },
@@ -193,6 +187,12 @@
           },
           "by": {
             ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_ -]{1,30}$/)"
+          },
+          "kind": {
+            ".validate": "newData.isString() && newData.val().matches(/^(meteor|alien|evil_tree|bondfire)$/)"
+          },
+          "gone": {
+            ".validate": "newData.isBoolean()"
           },
           "$other": {
             ".validate": false
@@ -327,6 +327,20 @@
       "surface": {
         "$map": {
           ".validate": "$map.matches(/^m[0-9]{1,5}_[0-9]{1,5}_[A-Za-z0-9_]{1,40}$/) && newData.isBoolean()"
+        }
+      },
+      "mobs": {
+        "$map": {
+          "$name": {
+            ".validate": "$map.matches(/^m[0-9]{1,5}_[0-9]{1,5}(_[A-Za-z0-9_]{1,40})?$/) && $name.matches(/^[A-Za-z0-9_-]{1,60}$/) && newData.isString() && newData.val().matches(/^(x|-?[0-9]{1,3}[.]-?[0-9]{1,3}(,-?[0-9]{1,3}[.]-?[0-9]{1,3}){0,19})$/)"
+          }
+        }
+      },
+      "objects": {
+        "$map": {
+          "$file": {
+            ".validate": "($map.matches(/^m[0-9]{1,5}_[0-9]{1,5}(_[A-Za-z0-9_]{1,40})?$/) || $map === 'all') && $file.matches(/^[A-Za-z0-9_-]{1,60}$/) && newData.isString() && newData.val().matches(/^(x|-?[0-9]{1,3}[.]-?[0-9]{1,3}(,-?[0-9]{1,3}[.]-?[0-9]{1,3}){0,49})$/)"
+          }
         }
       },
       "$other": {
