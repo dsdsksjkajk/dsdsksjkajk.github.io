@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.20.2
+// @version      4.21.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -28,7 +28,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.20.2';
+    const VERSION = '4.21.0';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -572,7 +572,9 @@
        worship, /stuck) and deaths must not count, so a change only counts if:
          - you were walking in the second before it (teleports are cast standing still),
          - you weren't fighting or dead in the last few seconds,
-         - your position didn't jump around on the old map first.
+         - your position didn't jump around on the old map first,
+         - you'd reached the spot you were walking to (a teleport cast mid-walk leaves it tiles away).
+       The website also ignores "doors" into a teleport landing spot (one tile reached from many different spots).
        It's kept in this browser and only shared once the same door has been seen twice; the website also wants a
        second player (or lots of uses) before it believes it. */
     const DOOR_SAMPLE_MS = 150;
@@ -607,11 +609,14 @@
             // the door is where the walk was heading (the spot you clicked), else where you were last
             const dest = [...recent].reverse().find(q => q.dest);
             const f = dest && Math.max(Math.abs(dest.dest[0] - from.tx), Math.abs(dest.dest[1] - from.ty)) <= 6 ? dest.dest : [from.tx, from.ty];
+            // a door switches the map as you step on it, so you're on (or next to) the spot you clicked; a teleport cast
+            // mid-walk happens with the spot still tiles away
+            const reached = !dest || Math.max(Math.abs(dest.dest[0] - from.tx), Math.abs(dest.dest[1] - from.ty)) <= 1;
             // going into / out of a building, cave or basement of the same map (m1002_1001 <-> m1002_1001_inside1) can't be a
             // teleport, so it counts even when you clicked the door while standing right next to it
             const base = m => (/^m\d+_\d+/.exec(m) || [''])[0];
             const sameSpot = base(last.map) && base(last.map) === base(h.map);
-            if (from && now - from.t < 1500 && (walked || sameSpot) && !jumped && !fought && !(last.map === 'unknown' || h.map === 'unknown'))
+            if (from && now - from.t < 1500 && (walked || sameSpot) && (reached || sameSpot) && !jumped && !fought && !(last.map === 'unknown' || h.map === 'unknown'))
                 doorPending = { a: last.map, f, b: h.map, at: now };
         }
         if (doorPending && h.map === doorPending.b && now - doorPending.at >= 350) {   // where you came out, once it has settled

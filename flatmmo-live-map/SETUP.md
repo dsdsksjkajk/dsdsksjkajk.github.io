@@ -286,3 +286,9 @@ Sightings are world events everyone can go to: **meteors** (and gem meteors), th
 
 Places in the view menu are grouped by the wiki's areas, in the wiki's order (Everbrook, Ghost Mansion, Mystic Vale, Beach, Thieves Hideout, Hell, Omboko, Sewer, Pirate Isle, Frostvale, Desert, Volcano, Dock Haven, Atlas, Evil Vale). `placeRegions` in `config.js` says which area each place belongs to by the words in its map names (Haunted Woods and Phantos → Ghost Mansion, the Wizard Tower floors and trapdoor → Evil Vale, the ocean floor → Atlas…); anything not listed goes by the area name the game gives it ("Jafa Outpost Tavern" → Desert), then the nearest surface area, then "Elsewhere". Add a rule there when a new place lands in the wrong group.
 
+## Teleports aren't doors
+
+Worship teleports, scrolls, books, /stuck and deaths change your map just like a door. Two checks keep them out:
+- **The script (4.21.0)** only counts a door if you'd reached the spot you were walking to (a door switches the map as you step on it; a teleport cast mid-walk leaves the spot tiles away). Entering a building or cave of the same map still counts as before.
+- **The website** finds teleport landing spots: a tile that "doors" from several maps land on, or from 3+ spots on one map far apart (2 if that map is 2+ maps away). A real door goes from one spot to one spot; a teleport lands on the same tile wherever you stood. Doors into a landing spot are ignored, which also cleans up ones saved before. Buildings exiting onto their own map, walks off a map edge and doors added by hand are never treated as teleports. If a real door gets ignored, add it by hand in edit mode.
+

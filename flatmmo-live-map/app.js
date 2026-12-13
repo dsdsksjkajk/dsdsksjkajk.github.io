@@ -1516,9 +1516,51 @@ function parseLinks(val) {
     }
     return out;
 }
+// Teleports (worship, scrolls, books, /stuck) and deaths look like a door to the script. But a real door takes you from
+// one spot to one spot, while a teleport lands you on the same tile wherever you were standing. So a tile that walks
+// arrive on from 2+ starting spots more than 3 tiles apart (on any maps) is a landing spot, and "doors" into it are
+// ignored. Walks off a map edge and doors added by hand don't count.
+let landingSpots = [];   // [{ b, x, y }]
+function findLandings(val) {
+    const byArrival = new Map();   // "map|x|y" -> [[from map, fx, fy]]
+    for (const [a, bs] of Object.entries(val || {})) for (const [b, voters] of Object.entries(bs || {})) for (const v of Object.values(voters || {})) {
+        for (const r of String(v).split(';')) {
+            const [fx, fy, tx, ty] = r.split('|').map(Number);
+            if (![fx, fy, tx, ty].every(Number.isFinite) || edgeRaw({ fx, fy, tx, ty })) continue;
+            // rooms and buildings exiting onto their own map (four Atlas rooms -> one spot) are real, not teleports
+            const ra = /^m\d+_\d+/.exec(a), rb = /^m\d+_\d+/.exec(b); if (ra && rb && ra[0] === rb[0]) continue;
+            const k = b + '|' + tx + '|' + ty;
+            if (!byArrival.has(k)) byArrival.set(k, []);
+            byArrival.get(k).push([a, fx, fy]);
+        }
+    }
+    const out = [];
+    for (const [k, list] of byArrival) {
+        // also count arrivals on the tiles next to it (you can land a tile off)
+        const [b, x, y] = k.split('|'), all = [];
+        for (const [k2, l2] of byArrival) { const [b2, x2, y2] = k2.split('|'); if (b2 === b && Math.abs(x2 - x) <= 1 && Math.abs(y2 - y) <= 1) all.push(...l2); }
+        // several maps landing here = teleport landing. From one map: 3+ starting spots far apart, or 2 if that map is
+        // at least 2 maps away (no door reaches that far)
+        const maps = new Set(all.map(p => p[0]));
+        let spread = maps.size >= 2;
+        if (!spread) {
+            const spots = [];
+            for (const p of all) if (!spots.some(q => Math.max(Math.abs(p[1] - q[1]), Math.abs(p[2] - q[2])) <= 3)) spots.push(p);
+            const r1 = /^m(\d+)_(\d+)/.exec(all[0][0]), r2 = /^m(\d+)_(\d+)/.exec(b);
+            const far = r1 && r2 && Math.max(Math.abs(r1[1] - r2[1]), Math.abs(r1[2] - r2[2])) >= 2;
+            spread = spots.length >= 3 || (spots.length >= 2 && far);
+        }
+        if (spread) out.push({ b, x: +x, y: +y });
+    }
+    return out;
+}
+const sameSpotMaps = (p, q) => { const a = /^m\d+_\d+/.exec(p), b = /^m\d+_\d+/.exec(q); return !!a && !!b && a[0] === b[0]; };
+const atLanding = l => !l.admin && !l.edge && !edgeRaw(l) && !sameSpotMaps(l.a, l.b) && landingSpots.some(s => s.b === l.b && Math.abs(s.x - l.tx) <= 1 && Math.abs(s.y - l.ty) <= 1);
 function setLinks(val) {
     lastLinksVal = val;
     doorLinks = parseLinks(val);
+    landingSpots = findLandings(val);
+    doorLinks = doorLinks.filter(l => !atLanding(l));
     for (const [a, bs] of Object.entries(layoutDoors || {})) for (const [b, str] of Object.entries(bs || {})) {   // doors added by hand
         const [fx, fy, tx, ty, w, h] = String(str).split('|').map(Number);
         if ([fx, fy, tx, ty].every(Number.isFinite)) { doorLinks = doorLinks.filter(l => !(l.a === a && l.b === b)); const l = { a, b, fx, fy, tx, ty, w: w || 1, h: h || 1, voters: 99, n: 99, admin: true }; l.edge = null; doorLinks.push(l); }
