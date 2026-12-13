@@ -710,7 +710,7 @@ function renderPlaceRows(places) {
         const kind = e.kind === 'npc' ? (e.agg ? 'aggressive' : e.fight ? 'mob' : 'npc') : e.kind === 'obj' ? (e.pts.length > 1 ? '×' + e.pts.length : '') : 'area';
         let where = e.kind === 'space' ? 'whole area' : e.kind === 'area' ? `${e.maps.length} map${e.maps.length > 1 ? 's' : ''}` : placeLabel(e.map);
         if (e.kind === 'npc' && e.mhp) where += ` · ${e.mhp} hp`;
-        if (e.kind === 'npc' && e.pts.length > 1) where += ` · ${e.pts.length} spots`;
+        if (e.kind === 'npc') { const u = new Set(e.pts.map(p => p.x + '.' + p.y)).size; if (u > 1) where += ` · ${u} spots`; if (e.pts.length > u) where += ` · ${e.pts.length} in all`; }
         if (e.kind === 'obj') { const r = respawnNote(e); if (r) where += ' · ' + r; }
         b.innerHTML = `${e.kind === 'npc' && e.raw ? `<img class="mob-ic" alt="" src="${esc(IMG_BASE)}npcs/${encodeURIComponent(e.raw)}_stand1.png" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'pin'}))">` : '<span class="pin"></span>'}<span class="who"><span class="name">${esc(e.name)}</span>${kind ? `<span class="act${e.agg ? ' bad' : ''}">${esc(kind)}</span>` : ''}
             <span class="meta">${esc(where)}</span></span>${e.kind === 'obj' || e.kind === 'npc' ? '<span class="route-btn wiki-btn" role="link" title="Look it up on flatmmo.wiki">wiki</span>' : ''}<span class="route-btn" role="button" title="Directions to here">route</span>`;
@@ -1186,7 +1186,10 @@ function drawMobSpots(scene) {   // remembered mobs, faded, on maps nobody with 
         const live = liveByMap.get(map), liveNow = fresh(live) ? live.npcs : [];
         for (const m of mobsFor(map)) {
             const im = img(`${IMG_BASE}npcs/${m.name}_stand1.png`);
+            const many = new Map(); for (const p of m.pts) many.set(p.x + '.' + p.y, (many.get(p.x + '.' + p.y) || 0) + 1);
+            const drawn = new Set();
             for (const p of m.pts) {
+                const key = p.x + '.' + p.y; if (drawn.has(key)) continue; drawn.add(key);   // several spawning at one spot: drawn once, "×N"
                 // a live one of the same kind close by is the real thing: skip the remembered spot under it
                 if (liveNow.some(n => n.name === m.name && Math.abs(n.x - p.x) <= 3 && Math.abs(n.y - p.y) <= 3)) continue;
                 const w = im ? Math.max(1, Math.round(im.naturalWidth / PX_PER_TILE)) : 1, h = im ? Math.max(1, Math.round(im.naturalHeight / PX_PER_TILE)) : 1;
@@ -1195,6 +1198,11 @@ function drawMobSpots(scene) {   // remembered mobs, faded, on maps nobody with 
                 if (im) {
                     const [sx, sy] = toScreen(pos.x, pos.y - (h - 1));
                     ctx.globalAlpha = 0.5; blit(im, sx, sy, im.naturalWidth * z, im.naturalHeight * z, false); ctx.globalAlpha = 1;
+                    if (many.get(key) > 1 && cam.zoom >= 8) {
+                        const t = '×' + many.get(key); ctx.font = SUB_FONT; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+                        const tw = ctx.measureText(t).width + 8; ctx.fillStyle = 'rgba(14,16,19,.8)'; roundRect(sx + im.naturalWidth * z - tw / 2, sy - 4, tw, 15, 5); ctx.fill();
+                        ctx.fillStyle = ACCENT; ctx.fillText(t, sx + im.naturalWidth * z - tw / 2 + 4, sy - 2);
+                    }
                 } else {
                     const [x, y] = toScreen(pos.x + .5, pos.y + .5);
                     ctx.globalAlpha = 0.6; ctx.fillStyle = m.flags.includes('a') ? '#e0605a' : '#c9a0ff'; ctx.beginPath(); ctx.arc(x, y, Math.max(3, cam.zoom * .15), 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
@@ -2013,14 +2021,13 @@ const sightBtn = $('sightBtn'), sightPanel = $('sightPanel');
 sightBtn.onclick = () => { sightPanel.hidden = !sightPanel.hidden; if (!sightPanel.hidden) { $('alerts').hidden = true; renderSightings(); } };
 $('sightClose').onclick = () => { sightPanel.hidden = true; };
 function renderSightings() {
-    const now = Date.now(), list = [...sightings.values()].filter(s => now - s.t < SIGHT_KEEP_MS).sort((a, b) => b.t - a.t);
+    const now = Date.now(), list = [...sightings.values()].filter(s => sightFresh(s, now)).sort((a, b) => b.t - a.t);   // only what's still on
     const fresh = list.filter(s => sightFresh(s, now)).length;
     sightBtn.textContent = fresh ? `sightings · ${fresh}` : 'sightings';
     sightBtn.classList.toggle('on', fresh > 0);
     if (sightPanel.hidden) return;
     const el = $('sightList'); el.innerHTML = '';
-    if (!list.length) { el.innerHTML = '<div class="al-k">No world events seen in the last 2 hours.</div>'; return; }
-    list.sort((p, q) => sightFresh(q, now) - sightFresh(p, now) || q.t - p.t);
+    if (!list.length) { el.innerHTML = '<div class="al-k">Nothing happening right now that players with the script have seen.</div>'; return; }
     for (const s of list.slice(0, 60)) {
         const b = document.createElement('button'); b.type = 'button';
         b.className = 'sight' + (sightFresh(s, now) ? '' : ' old');

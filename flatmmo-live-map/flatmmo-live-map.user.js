@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.19.0
+// @version      4.20.2
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -28,7 +28,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.19.0';
+    const VERSION = '4.20.2';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -312,35 +312,54 @@
     // website can show them and find them by name even when nobody is there. Per type: name|shown name|max hp|flags|spots,
     // flags a = aggressive, f = can be fought; up to 10 spots a tile or more apart. Merged with what's already saved.
     const MOBS_EVERY_MS = 30000;
-    const mobMem = new Map();   // map -> { types: Map(name -> { label, mhp, flags:Set, spots:[[x,y]] }), state, sent, at }
+    // Spots are clusters: sightings of one kind within 4 tiles are one spot (placed at their average), so a mob wandering
+    // around doesn't leave a trail. A kind keeps at most as many spots as the most of it ever seen at once, the most-seen
+    // spots first, so a one-off glitch spot from lag drops out. And after 30 s on a map, saved spots of a kind we can see
+    // elsewhere but never near that spot are removed; a kind not seen at all in 45 s is removed (it comes back when seen).
+    // Spawn points are fixed and each belongs to one mob, so every mob we see gets its own spot and keeps it while it
+    // wanders (two mobs seen at once never share one, however close their spawns are). A mob that appears while we watch
+    // shows its exact spawn tile: the spot is pinned there, and pinned spots win over guessed ones.
+    const MOB_R = 4, MOB_TRIM_MS = 30000, MOB_GONE_MS = 45000;
+    const mobMem = new Map();   // map -> { types: Map(name -> { label, mhp, flags:Set, cl:[{x,y,n,hit}], most, seen }), state, sent, at, visitAt }
+    let mobMap = null, mobUuids = new Set();
     function mobStr(types) {
         const out = []; let len = 0;
         for (const [name, t] of [...types].sort((p, q) => p[0].localeCompare(q[0]))) {
-            const rec = [name, t.label, Math.min(t.mhp, 999999), [...t.flags].sort().join(''), t.spots.map(([x, y]) => x + '.' + y).join(',')].join('|');
+            const spots = [...new Set(rankSpots(t.cl).map(c => c.sx != null ? c.sx + '.' + c.sy : Math.round(c.x) + '.' + Math.round(c.y)))].slice(0, 10);
+            if (!spots.length) continue;
+            const rec = [name, t.label, Math.min(t.mhp, 999999), [...t.flags].sort().join(''), spots.join(',')].join('|');
             if (len + rec.length + 1 > 9500) break;
             out.push(rec); len += rec.length + 1;
         }
         return out.join(';');
     }
-    function addMob(types, name, label, mhp, flags, x, y) {
+    const rankSpots = cl => [...cl].sort((p, q) => (q.sx != null) - (p.sx != null) || q.n - p.n);   // pinned spawns first, then most seen
+    function mobType(types, name, label, mhp, flags) {
         let t = types.get(name);
-        if (!t) { if (types.size >= 60) return; types.set(name, t = { label: '', mhp: 0, flags: new Set(), spots: [] }); }
+        if (!t) { if (types.size >= 60) return null; types.set(name, t = { label: '', mhp: 0, flags: new Set(), cl: [], most: 0, seen: false }); }
         if (label) t.label = label;
         t.mhp = Math.max(t.mhp, mhp);
         for (const f of flags) t.flags.add(f);
-        if (Number.isFinite(x) && Number.isFinite(y) && Math.abs(x) < 1000 && Math.abs(y) < 1000 && t.spots.length < 10
-            && !t.spots.some(([sx, sy]) => Math.abs(sx - x) <= 1 && Math.abs(sy - y) <= 1)) t.spots.push([x, y]);
+        return t;
     }
     async function noteMobs(s, token) {
         let rec = mobMem.get(s.map);
-        if (!rec) { rec = { types: new Map(), state: 'new', sent: '', at: 0 }; mobMem.set(s.map, rec); }
+        if (!rec) { rec = { types: new Map(), state: 'new', sent: '', at: 0, visitAt: 0 }; mobMem.set(s.map, rec); }
+        if (mobMap !== s.map) {   // arrived (again): start this visit's checks afresh
+            mobMap = s.map; rec.visitAt = Date.now(); mobUuids = null; rec.byId = new Map();
+            for (const t of rec.types.values()) { t.seen = false; for (const c of t.cl) c.hit = false; }
+        }
         if (rec.state === 'new') {   // what's already saved for this map, once
             rec.state = 'loading';
             try {
                 const old = await (await fetch(`${DB}/world/mobs/${encodeURIComponent(keyFor(s.map))}.json?auth=${token}`)).json();
                 for (const r of String(old || '').split(';').filter(Boolean)) {
                     const [name, label, mhp, flags, spots] = r.split('|');
-                    for (const sp of String(spots || '').split(',').filter(Boolean)) { const [x, y] = sp.split('.').map(Number); addMob(rec.types, name, label, +mhp || 0, flags || '', x, y); }
+                    const t = mobType(rec.types, name, label, +mhp || 0, flags || ''); if (!t) continue;
+                    for (const sp of new Set(String(spots || '').split(',').filter(Boolean))) {
+                        const [x, y] = sp.split('.').map(Number);
+                        if (Number.isFinite(x) && Number.isFinite(y) && t.cl.length < 12 && !t.cl.some(c => Math.round(c.x) === x && Math.round(c.y) === y)) t.cl.push({ x, y, n: 3, hit: false });
+                    }
                 }
                 rec.sent = mobStr(rec.types);
             } catch (e) { /* start fresh */ }
@@ -348,15 +367,62 @@
         }
         if (rec.state !== 'ready') return;
         const ts = (typeof TILE_SIZE === 'number' && TILE_SIZE > 0) ? TILE_SIZE : 64;
+        const counts = new Map(), firstScan = !mobUuids, nowUuids = new Set(), byKind = new Map();
         for (const n of Object.values(g(() => npcs, {}) || {})) {
             if (!n || n.is_hidden || !n.name) continue;
             const name = String(n.name).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40); if (!name) continue;
             if (/_pet$/i.test(name)) continue;   // players' pets follow their owner around: not worth remembering
             const [label, , mhp] = npcInfo(n);
-            addMob(rec.types, name, label, mhp, (n.is_aggressive ? 'a' : '') + (mhp > 0 ? 'f' : ''), Math.round(n.client_x / ts), Math.round(n.client_y / ts));
+            const t = mobType(rec.types, name, label, mhp, (n.is_aggressive ? 'a' : '') + (mhp > 0 ? 'f' : '')); if (!t) continue;
+            t.seen = true; counts.set(name, (counts.get(name) || 0) + 1);
+            const x = Math.round(n.client_x / ts), y = Math.round(n.client_y / ts), id = String(n.uuid || n.id || '');
+            if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) >= 1000 || Math.abs(y) >= 1000) continue;
+            if (id) nowUuids.add(id);
+            if (!byKind.has(name)) byKind.set(name, []);
+            byKind.get(name).push({ x, y, id, spawned: !!id && !firstScan && !mobUuids.has(id) });
+        }
+        if (!rec.byId) rec.byId = new Map();   // mob id -> its spot, for as long as we watch it
+        for (const [name, list] of byKind) {
+            const t = rec.types.get(name), used = new Set();
+            const settle = (c, m) => {
+                used.add(c); c.hit = true; c.n = Math.min(c.n + 1, 1000);
+                if (m.spawned) { c.sx = m.x; c.sy = m.y; c.x = m.x; c.y = m.y; c.n = Math.min(c.n + 5, 1000); }
+                else if (c.sx == null) { const w = Math.min(c.n, 30); c.x = (c.x * w + m.x) / (w + 1); c.y = (c.y * w + m.y) / (w + 1); }
+                if (m.id) rec.byId.set(m.id, c);
+            };
+            // 1. mobs we've been following keep their spot; a fresh spawn claims the spot at its tile
+            const rest = [];
+            for (const m of list) {
+                const c = m.id && !m.spawned && rec.byId.get(m.id);
+                if (c && t.cl.includes(c) && !used.has(c)) settle(c, m); else rest.push(m);
+            }
+            // 2. the others go to the nearest free spot within reach (spawns: within 1 tile), closest pairs first
+            const pairs = [];
+            for (const m of rest) for (const c of t.cl) {
+                const d = Math.max(Math.abs(c.x - m.x), Math.abs(c.y - m.y));
+                if (d <= (m.spawned ? 1 : MOB_R)) pairs.push([d, m, c]);
+            }
+            pairs.sort((p, q) => p[0] - q[0]);
+            const done = new Set();
+            for (const [, m, c] of pairs) { if (done.has(m) || used.has(c)) continue; settle(c, m); done.add(m); }
+            // 3. no free spot near: a new one (two mobs seen at once never share a spot)
+            for (const m of rest) if (!done.has(m) && t.cl.length < 12) { const c = { x: m.x, y: m.y, n: 0, hit: false }; t.cl.push(c); settle(c, m); }
+        }
+        mobUuids = nowUuids;
+        for (const id of [...rec.byId.keys()]) if (!nowUuids.has(id)) rec.byId.delete(id);
+        for (const [name, k] of counts) { const t = rec.types.get(name); t.most = Math.max(t.most, k); }
+        // tidy up once we've been here long enough to have seen every real spot
+        const stay = Date.now() - rec.visitAt;
+        if (stay > MOB_TRIM_MS) {
+            for (const [name, t] of rec.types) {
+                if (t.seen) {
+                    t.cl = t.cl.filter(c => c.hit);   // spots nobody has seen it near this visit
+                    if (t.cl.length > Math.max(1, t.most)) t.cl = rankSpots(t.cl).slice(0, Math.max(1, t.most));   // no more spots than the most seen at once
+                } else if (stay > MOB_GONE_MS) rec.types.delete(name);
+            }
         }
         const str = mobStr(rec.types);
-        if (!str || str === rec.sent || Date.now() - rec.at < MOBS_EVERY_MS) return;
+        if (!str || str === rec.sent || Date.now() - rec.at < MOBS_EVERY_MS) return;   // (players can't delete a map's list: admins can)
         rec.at = Date.now();
         const r = await writeWithThrottle('mobs', `world/mobs/${keyFor(s.map)}`, str);
         if (r.ok) rec.sent = str;
