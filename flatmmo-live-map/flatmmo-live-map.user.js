@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.17.0
+// @version      4.17.1
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -28,7 +28,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.17.0';
+    const VERSION = '4.17.1';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -351,6 +351,7 @@
         for (const n of Object.values(g(() => npcs, {}) || {})) {
             if (!n || n.is_hidden || !n.name) continue;
             const name = String(n.name).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40); if (!name) continue;
+            if (/_pet$/i.test(name)) continue;   // players' pets follow their owner around: not worth remembering
             const [label, , mhp] = npcInfo(n);
             addMob(rec.types, name, label, mhp, (n.is_aggressive ? 'a' : '') + (mhp > 0 ? 'f' : ''), Math.round(n.client_x / ts), Math.round(n.client_y / ts));
         }

@@ -25,7 +25,10 @@ const PARENT_RE = /^(m\d+_\d+)_(.+)$/;     // indoor / layered maps: m1000_1000_
 const surfaceNamed = new Set();
 // Depth learned from ladders: a ladder joins two maps at the same spot, so one sits right under the other.
 // Counting down from the surface gives each underground area its real layer (Pirate Isle tunnel 1, thieves hideout 2…).
-const ladderDepth = new Map();   // map -> layer ("2", "1 sewers"…) when it differs from the guess by name
+const ladderDepth = new Map();
+// Two different areas can never really be in the same spot on one layer. When they would be (the badge shop's basement
+// and the underground farm, both "under" Mystic Vale), the weaker one is taken off the layer and gets its own place.
+const offLayer = new Set();   // map -> layer ("2", "1 sewers"…) when it differs from the guess by name
 let layoutSurface = new Map();   // map -> true (draw on the surface) / false (keep as its own place)
 const isGrid = map => GRID_RE.test(map || '') || surfaceNamed.has(map);
 const SHIFTS = C.shifts || [];
@@ -111,6 +114,7 @@ const ROOM_RE = new RegExp(C.roomWords || '^(inside\\d*|bank|mayor|shop|store|ho
 function layerOf(map) {
     if (UNDER[map] != null) return String(UNDER[map]);
     if (surfaceNamed.has(map)) return null;
+    if (offLayer.has(map) || layoutSurface.get(map) === false) return null;   // its own place (clash, or set by an admin)
     if (ladderDepth.has(map)) return ladderDepth.get(map);
     const m = PARENT_RE.exec(map || ''); if (!m) return null;
     const h = /^hell(\d*)$/.exec(m[2]); if (h) return String(h[1] || 1);
@@ -134,6 +138,9 @@ let zones = [];               // [{ id, maps }]
 function addZoneMap(map) {
     if (zoneMapsAll.has(map)) return;
     zoneMapsAll.add(map); getMapImage(map);
+    rebuildZones();
+}
+function rebuildZones() {
     const bySuffix = new Map();
     for (const m of zoneMapsAll) { const k = ZONE_ALIAS[suffixOf(m)] || suffixOf(m); if (!bySuffix.has(k)) bySuffix.set(k, []); bySuffix.get(k).push(m); }
     zones = []; zoneOf.clear();
@@ -512,11 +519,12 @@ async function loadAllProps() {
 let showMobs = (() => { try { return localStorage.getItem('dsLiveMap_mobs') !== '0'; } catch { return true; } })();
 const mobsByMap = new Map();   // map -> [{ name, label, mhp, flags, pts: [{x, y}] }]
 let mobsLoadedAt = 0, mobsLoading = false;
+const isPet = name => /_pet$/i.test(name || '');   // players' pets follow their owner: shown live, never remembered or searched
 function parseMobs(str) {
     return String(str || '').split(';').filter(Boolean).slice(0, 80).map(r => {
         const [name, label, mhp, flags, spots] = r.split('|');
         return { name, label: label || '', mhp: +mhp || 0, flags: flags || '', pts: String(spots || '').split(',').filter(Boolean).slice(0, 10).map(s => { const [x, y] = s.split('.').map(Number); return { x, y }; }).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y)) };
-    }).filter(m => /^[A-Za-z0-9_.-]{1,40}$/.test(m.name || '') && m.pts.length);
+    }).filter(m => /^[A-Za-z0-9_.-]{1,40}$/.test(m.name || '') && !isPet(m.name) && m.pts.length);
 }
 function setMobs(val) {
     mobsByMap.clear();
@@ -576,7 +584,7 @@ function buildPlaceIndex() {
             map, pts: m.pts.map(p => ({ x: p.x, y: p.y, npc: true })) });
     };
     for (const [map, list] of mobsByMap) for (const m of list) addMob(map, m);
-    for (const [map, list] of npcSeen) for (const [name, p] of list) if (!mobKey.has(map + '|' + name))
+    for (const [map, list] of npcSeen) for (const [name, p] of list) if (!mobKey.has(map + '|' + name) && !isPet(name))
         addMob(map, { name, label: p.label || '', mhp: p.mhp || 0, flags: p.flags || '', pts: [{ x: Math.round(p.x), y: Math.round(p.y) }] });
     // areas: town / area names from the game, grouped; plus layers and named zones from the dropdown
     const areas = new Map();
@@ -1297,6 +1305,7 @@ function computeLadderDepth() {
         if (suffixOf(list[i]) === suffixOf(list[j]) && Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1])) <= 1) parent.set(find(list[j]), find(list[i]));
     }
     const depth = new Map();   // group -> number
+    const reached = new Set();   // groups reached from the surface through ladders and tunnels
     for (const m of maps) if (fixed(m)) depth.set(find(m), parseInt(UNDER[m] != null ? UNDER[m] : guess(m)) || 1);
     // ladders: walked between two different maps at the same spot, not across an edge
     const ladders = doorLinks.filter(l => !l.edge && !edgeRaw(l) && raw(l.a) === raw(l.b) && l.a !== l.b);
@@ -1314,7 +1323,7 @@ function computeLadderDepth() {
             const dx = d0(x); if (dx !== undefined) found.push([find(y), Math.max(1, dx)]);
         }
         if (!found.length) break;
-        for (const [g, d] of found) if (!depth.has(g) || depth.get(g) > d) depth.set(g, d);
+        for (const [g, d] of found) if (!depth.has(g) || depth.get(g) > d) { depth.set(g, d); reached.add(g); }
     }
     // two areas joined by a ladder with no way to tell which is on top: "name_2" goes under "name"
     for (const l of ladders) {
@@ -1332,10 +1341,49 @@ function computeLadderDepth() {
         const byName = /sewer/.test(suffixOf(m)) ? '1 sewers' : '1';
         if (L !== byName) next.set(m, L);
     }
-    const sig = JSON.stringify([...next].sort());
+    ladderDepth.clear(); for (const [m, L] of next) ladderDepth.set(m, L);
+    // ---- clashes: two areas covering the same spot on one layer ----
+    offLayer.clear();
+    const fromBuilding = new Set();   // reached only by a ladder from inside a building: part of that building
+    for (const l of ladders) for (const [x, y] of [[l.a, l.b], [l.b, l.a]])
+        if (maps.has(y) && !maps.has(x) && !isGrid(x)) fromBuilding.add(find(y));
+    const size = new Map(); for (const m of maps) size.set(find(m), (size.get(find(m)) || 0) + 1);
+    const strength = g => [...maps].some(m => find(m) === g && fixed(m)) ? 1e9
+        : (reached.has(g) ? 1e6 : 0) - (fromBuilding.has(g) && !reached.has(g) ? 1e5 : 0) + (size.get(g) || 0) * 10;
+    const onLayer = new Map();   // layer -> [{ m, g, o, w, h }]
+    for (const m of maps) {
+        const L = layerOf(m); if (!L || !parentMap(m)) continue;
+        const o = placeOffset(m); if (!o) continue;
+        const mi = getMapImage(m), w = mi.ok ? mi.w : WORLD.mapW, h = mi.ok ? mi.h : WORLD.mapH;
+        if (!onLayer.has(L)) onLayer.set(L, []);
+        onLayer.get(L).push({ m, g: find(m), o, w, h });
+    }
+    const out = new Set();   // groups taken off their layer
+    for (const list of onLayer.values()) {
+        const clashes = [];
+        for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+            const p = list[i], q = list[j]; if (p.g === q.g) continue;
+            const ox = Math.min(p.o.x + p.w, q.o.x + q.w) - Math.max(p.o.x, q.o.x), oy = Math.min(p.o.y + p.h, q.o.y + q.h) - Math.max(p.o.y, q.o.y);
+            if (ox > 0 && oy > 0 && ox * oy > 0.25 * Math.min(p.w * p.h, q.w * q.h)) clashes.push([p.g, q.g]);
+        }
+        // strongest claims first, so a big area is never pushed off by a little one
+        clashes.sort((x, y) => Math.max(strength(y[0]), strength(y[1])) - Math.max(strength(x[0]), strength(x[1])));
+        for (const [x, y] of clashes) {
+            if (out.has(x) || out.has(y)) continue;
+            const sx = strength(x), sy = strength(y);
+            const lose = sx === sy ? (x < y ? y : x) : (sx < sy ? x : y);
+            if (strength(lose) >= 1e9) continue;   // both fixed by hand: leave it
+            out.add(lose);
+        }
+    }
+    for (const m of maps) if (out.has(find(m))) offLayer.add(m);
+    const sig = JSON.stringify([[...next].sort(), [...offLayer].sort()]);
     if (sig === computeLadderDepth.sig) return false;
     computeLadderDepth.sig = sig;
-    ladderDepth.clear(); for (const [m, L] of next) ladderDepth.set(m, L);
+    // maps that left a layer become places; ones that came back leave the places list
+    for (const m of [...zoneMapsAll]) if (!isZoneMap(m)) zoneMapsAll.delete(m);
+    for (const m of offLayer) if (isZoneMap(m)) zoneMapsAll.add(m);
+    rebuildZones();
     queueMicrotask(() => { for (const p of players.values()) { p.space = spaceOf(p.data.map); const q = toSpace(p.data.map, p.data.x, p.data.y); p.from = { ...q }; p.to = { ...q }; p.disp = { ...q }; p.trail = []; } });
     return true;
 }
@@ -2154,7 +2202,7 @@ function setLayout(v) {
     layoutHidden = new Set(Object.keys(v.hidden || {}).filter(k => v.hidden[k] === true));
     layoutDoors = v.doors || {};
     layoutSurface = new Map(Object.entries(v.surface || {}).filter(([, q]) => typeof q === 'boolean'));
-    learnedCache.clear();
+    learnedCache.clear(); computeLadderDepth.sig = null;
     if (lastLinksVal !== null || Object.keys(layoutDoors).length || layoutSurface.size) setLinks(lastLinksVal);
     rebuildRegions();
     queueMicrotask(() => { for (const p of players.values()) { const q = toSpace(p.data.map, p.data.x, p.data.y); p.from = { ...q }; p.to = { ...q }; p.disp = { ...q }; p.trail = []; } });
@@ -2211,14 +2259,19 @@ function renderEdit() {
             <div class="ed-row"><span class="al-k">move</span><button data-mv="-1,0">←</button><button data-mv="0,1">↑</button><button data-mv="0,-1">↓</button><button data-mv="1,0">→</button>
               <label class="al-o" style="margin:0"><input type="checkbox" id="edBlock"> whole block (${n})</label></div>
             <div class="ed-row"><button id="edDoor">add door from here</button><button id="edHide" class="danger">hide map</button><button id="edReset">reset</button></div>
-            ${PARENT_RE.test(editSel) && !layerOf(editSel) ? `<div class="ed-row"><span class="al-k">${surfaceNamed.has(editSel) ? 'drawn on the surface' : 'shown as its own place'}${layoutSurface.has(editSel) ? ' (set by you)' : ''}</span><button id="edSurf">${surfaceNamed.has(editSel) ? 'make it its own place' : 'put it on the surface'}</button>${layoutSurface.has(editSel) ? '<button id="edSurfAuto">automatic</button>' : ''}</div>` : ''}
+            ${PARENT_RE.test(editSel) ? (() => {
+                const L = layerOf(editSel), mine = layoutSurface.has(editSel) ? ' (set by you)' : offLayer.has(editSel) ? ' (it would cover another area on its layer)' : '';
+                const state = L ? `on ${layerLabel(L)}` : surfaceNamed.has(editSel) ? 'drawn on the surface' : 'shown as its own place';
+                const btn = L || surfaceNamed.has(editSel) ? '<button id="edSurf" data-on="0">make it its own place</button>' : '<button id="edSurf" data-on="1">put it on the surface</button>';
+                return `<div class="ed-row"><span class="al-k">${esc(state + mine)}</span>${btn}${layoutSurface.has(editSel) ? '<button id="edSurfAuto">automatic</button>' : ''}</div>`;
+            })() : ''}
             ${step ? `<div class="ed-step">${esc(step)}</div>` : ''}
             <div class="al-k" style="margin-top:6px">Arrow keys move the map (Shift: whole block). Click a door (outlined) to change where it leads, redraw it or delete it.</div>`;
         $('edName').onsubmit = e => { e.preventDefault(); const v = $('edNameIn').value.trim().slice(0, 40); saveLayout({ [`layout/names/${keyFor(editSel)}`]: v || null }, v ? 'Renamed' : 'Name removed'); };
         for (const b of el.querySelectorAll('[data-mv]')) b.onclick = () => { const [dx, dy] = b.dataset.mv.split(',').map(Number); moveSel(dx, WORLD.yUp ? dy : -dy, $('edBlock').checked); };
         $('edDoor').onclick = () => { editStep = { kind: 'area', door: null }; renderEdit(); };
         $('edHide').onclick = () => { if (confirm(`Hide ${editSel} from the map for everyone?`)) { saveLayout({ [`layout/hidden/${keyFor(editSel)}`]: true }, 'Hidden ' + editSel); editSel = null; } };
-        if ($('edSurf')) $('edSurf').onclick = () => { const on = !surfaceNamed.has(editSel); saveLayout({ [`layout/surface/${keyFor(editSel)}`]: on }, on ? `${editSel} is now part of the surface` : `${editSel} is now its own place`); };
+        if ($('edSurf')) $('edSurf').onclick = () => { const on = $('edSurf').dataset.on === '1'; saveLayout({ [`layout/surface/${keyFor(editSel)}`]: on }, on ? `${editSel} is now part of the surface` : `${editSel} is now its own place`); };
         if ($('edSurfAuto')) $('edSurfAuto').onclick = () => saveLayout({ [`layout/surface/${keyFor(editSel)}`]: null }, 'Back to automatic');
         $('edReset').onclick = () => { if (confirm(`Undo your moves and name for ${editSel}?`)) saveLayout({ [`layout/moves/${keyFor(editSel)}`]: null, [`layout/names/${keyFor(editSel)}`]: null }, 'Reset ' + editSel); };
     }
