@@ -2302,9 +2302,22 @@ addEventListener('keydown', e => { if (e.key === 'Escape') closeCard(); });
 // (iPhone: Share → Add to Home Screen).
 if ('serviceWorker' in navigator && !DEMO && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 let installPrompt = null;
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; $('installApp').hidden = false; });
-addEventListener('appinstalled', () => { installPrompt = null; $('installApp').hidden = true; });
-$('installApp').onclick = async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; $('installApp').hidden = true; };
+// the button shows in every normal browser tab (hidden only inside the installed app): it installs straight away
+// where the browser offers it, and otherwise says how to do it in this browser
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+if (!standalone()) $('installApp').hidden = false;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if (!standalone()) $('installApp').hidden = false; });
+addEventListener('appinstalled', () => { installPrompt = null; alertNow('Installed', 'Open the live map from your apps or home screen.', null, true, 5000); });
+$('installApp').onclick = async () => {
+    if (installPrompt) { installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; return; }
+    const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    const how = ios ? 'Tap the Share button, then "Add to Home Screen".'
+        : /Firefox/.test(ua) ? (/Android/.test(ua) ? 'Open the ⋮ menu and choose "Install".' : 'Firefox on a computer can\'t install sites as apps. Open this page in Chrome or Edge to install it.')
+        : /Edg\//.test(ua) ? 'Use the install icon at the right of the address bar, or ⋯ menu → Apps → Install this site as an app. If it says it\'s already installed, open it from your apps.'
+        : /Safari/.test(ua) && !/Chrome|Chromium/.test(ua) ? 'In Safari choose File → Add to Dock (macOS Sonoma or later).'
+        : 'Use the install icon at the right of the address bar, or ⋮ menu → Cast, save and share → Install page as app. If there\'s no install option it\'s already installed: open it from your apps (chrome://apps).';
+    alertNow('Install the live map', how, null, true, 12000);
+};
 
 
 // ---------- Admin: editing the map by hand ----------

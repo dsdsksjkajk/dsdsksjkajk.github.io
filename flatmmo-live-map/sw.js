@@ -1,7 +1,7 @@
 // Offline helper for the installed app. The site itself is always fetched fresh when online (so new uploads show up
-// straight away) and kept as a fallback for when you're offline. Map pictures from flatmmo.com are kept after the first
-// time, so they load instantly. Firebase data is never touched here.
-const SITE = 'livemap-site-v3', PICS = 'livemap-pics-v1', MAX_PICS = 250;
+// straight away) and kept as a fallback for when you're offline. Map pictures from flatmmo.com always come from the network
+// (the browser's own cache keeps them quick) and saved copies are only used offline. Firebase data is never touched here.
+const SITE = 'livemap-site-v4', PICS = 'livemap-pics-v2', MAX_PICS = 250;
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
     e.waitUntil((async () => {
@@ -32,18 +32,23 @@ self.addEventListener('fetch', e => {
         })());
         return;
     }
-    if (url.hostname === 'flatmmo.com' && url.pathname.startsWith('/images/')) {   // game pictures: cache first
+    if (url.hostname === 'flatmmo.com' && url.pathname.startsWith('/images/')) {   // game pictures: network first, saved copy offline
+        // A picture from another site arrives "opaque": there's no way to tell a real picture from an error, so a saved
+        // copy is only used when the network fails (offline), never in place of a fresh one.
         e.respondWith((async () => {
-            const c = await caches.open(PICS);
-            const hit = await c.match(req);
-            if (hit) return hit;
-            const res = await fetch(req);
-            if (res.ok || res.type === 'opaque') {
-                await c.put(req, res.clone());
-                const keys = await c.keys();
-                for (const k of keys.slice(0, Math.max(0, keys.length - MAX_PICS))) await c.delete(k);
+            try {
+                const res = await fetch(req);
+                if (res.ok || res.type === 'opaque') {
+                    const c = await caches.open(PICS); await c.put(req, res.clone());
+                    const keys = await c.keys();
+                    for (const k of keys.slice(0, Math.max(0, keys.length - MAX_PICS))) await c.delete(k);
+                }
+                return res;
+            } catch (err) {
+                const hit = await caches.match(req);
+                if (hit) return hit;
+                throw err;
             }
-            return res;
         })());
     }
 });
