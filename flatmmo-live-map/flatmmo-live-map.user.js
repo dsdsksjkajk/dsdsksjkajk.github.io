@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.21.0
+// @version      4.22.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -28,7 +28,7 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.21.0';
+    const VERSION = '4.22.0';
     const MIN_VERSION = '4.5.0';
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
@@ -431,11 +431,24 @@
     // When you go through a door, the game swaps the map name and the room's objects at slightly different moments.
     // So after a map change, wait until the objects have really switched over (or long enough that they must have).
     let curMap = null, mapSince = 0, objectsAtChange = '', objsLast = '', objsSince = 0, propsNote = '', propsShown = '';
+    // Teleports and map edges can leave the old map's objects in place for a while after the name changes, so a list is
+    // never saved for a map if it's (nearly) the same as the list of the map we came from, or one seen on another map.
+    let prevMapObjs = '';
+    const objsSeenOn = new Map();   // objects list -> the map it was saved for
+    const sameObjs = (x, y) => {
+        if (!x || !y) return false; if (x === y) return true;
+        const a = new Set(x.split(';')), b = y.split(';'); if (Math.min(a.size, b.length) < 5) return false;
+        return b.filter(q => a.has(q)).length >= 0.9 * Math.min(a.size, b.length);
+    };
     async function shareScene(s) {
         if (sceneInFlight) return;
         sceneInFlight = true;
         try {
-            if (s.map !== curMap) { curMap = s.map; mapSince = Date.now(); objectsAtChange = objectsOf(); }
+            if (s.map !== curMap) {
+                if (curMap) prevMapObjs = objectsSent[curMap] || objsLast;   // what the map we're leaving really had
+                objectsAtChange = curMap ? objectsOf() : null;   // the first map after loading the page: nothing to wait for
+                curMap = s.map; mapSince = Date.now();
+            }
             const since = Date.now() - mapSince;
             if (since < 1500) return;   // let the new map finish loading before sharing anything about it
             const token = await A.getToken();
@@ -458,7 +471,9 @@
             // Busy towns resend their objects all the time (trees chopped, rocks mined…), so don't wait for a long quiet
             // spell: a short one is enough to be past a door swap, and after 10 s on a map save it regardless.
             const steady = Date.now() - objsSince > 1200 || since > 10000;
-            const switched = objs !== objectsAtChange || since > 8000;   // same list as the map we just left? not yet
+            // still the list of the map we just left (or of another map we've seen)? then the new one hasn't arrived
+            const otherMap = [...objsSeenOn].find(([o, m]) => m !== s.map && sameObjs(o, objs));
+            const switched = objs !== objectsAtChange && !sameObjs(objs, prevMapObjs) && !otherMap;
             const n = objs ? objs.split(';').length : 0;
             if (!objs) propsNote = objectsError ? 'error: ' + objectsError + ' (tell the map owner)'
                 : `no objects found (game list: ${(() => { try { return Array.isArray(map_objects) ? map_objects.length + ' items' : typeof map_objects; } catch (e) { return 'missing'; } })()})`;
@@ -467,7 +482,7 @@
             if (objs && steady && switched && since > 3000 && objectsSent[s.map] !== objs && Date.now() - objectsAt > OBJECTS_EVERY_MS) {
                 objectsAt = Date.now();
                 const r = await writeWithThrottle('props', `world/props/${keyFor(s.map)}`, objs);
-                if (r.ok) { objectsSent[s.map] = objs; propsNote = `saved (${n})`; }
+                if (r.ok) { objectsSent[s.map] = objs; objsSeenOn.set(objs, s.map); if (objsSeenOn.size > 60) objsSeenOn.delete(objsSeenOn.keys().next().value); propsNote = `saved (${n})`; }
                 else propsNote = `refused by the database (${r.status}), ${n} objects. Tell the map owner.`;
             }
             if (propsNote !== propsShown) { propsShown = propsNote; renderBox(); }
@@ -639,7 +654,10 @@
         if (!lastSent || !doorDirty.size || Date.now() - doorLastWrite < 6000) return;
         const key = doorDirty.values().next().value;
         const [a, b] = key.split('>');
-        const good = (doorBook[key] || []).filter(q => q.n >= 1).slice(0, 4);
+        // maps 2+ apart (not a building and its own map): a teleport rarely repeats from the same spot, so wait for 2 uses
+        const ra = /^m(\d+)_(\d+)/.exec(a), rb = /^m(\d+)_(\d+)/.exec(b);
+        const far = ra && rb && Math.max(Math.abs(ra[1] - rb[1]), Math.abs(ra[2] - rb[2])) >= 2;
+        const good = (doorBook[key] || []).filter(q => q.n >= (far ? 2 : 1)).slice(0, 4);
         doorDirty.delete(key);
         if (!good.length || !A.uid) return;
         doorLastWrite = Date.now();

@@ -342,7 +342,28 @@ function img(url) {
 let layoutObjs = new Map(), layoutVer = 0;
 const objKey = f => keyFor(f).replace(/[^A-Za-z0-9_-]/g, '_');
 const objsCache = new Map();
+// Scripts before 4.22 sometimes saved a map's objects under the next map's name (teleports, map edges). Two maps with the
+// same (or 90% the same) objects can't both be right, so neither shows until a newer script saves them again. Rooms
+// built from one template (two banks, two houses) are allowed to look alike.
+let objsDirty = true, dupObjMaps = new Set();
+function setObjs(map, list) { objectsByMap.set(map, list); objsDirty = true; }
+function findDupObjs() {
+    objsDirty = false; dupObjMaps = new Set();
+    const sets = [...objectsByMap].filter(([, l]) => l && l.length >= 3).map(([m, l]) => [m, new Set(l.map(o => o.f + '|' + o.x + '|' + o.y))]);
+    for (let i = 0; i < sets.length; i++) for (let j = i + 1; j < sets.length; j++) {
+        const [ma, A] = sets[i], [mb, B] = sets[j];
+        const small = Math.min(A.size, B.size); let shared = 0;
+        for (const k of A) if (B.has(k)) shared++;
+        const same = shared === A.size && A.size === B.size || (small >= 5 && shared >= 0.9 * small);
+        if (!same) continue;
+        const sa = suffixOf(ma), sb = suffixOf(mb);
+        if (sa && sa === sb && ROOM_RE.test(sa)) continue;   // two rooms from one template
+        dupObjMaps.add(ma); dupObjMaps.add(mb);
+    }
+}
 function objsFor(map) {
+    if (objsDirty) findDupObjs();
+    if (dupObjMaps.has(map)) return [];
     const raw = objectsByMap.get(map); if (!raw) return raw;
     const ed = layoutObjs.get(map), all = layoutObjs.get('all'); if (!ed && !all) return raw;
     const c = objsCache.get(map); if (c && c.raw === raw && c.ver === layoutVer) return c.out;
@@ -599,7 +620,7 @@ async function loadAllProps() {
     propsLoading = true;
     try {
         const snap = await fb.get(fb.ref(fb.db, 'world/props'));
-        for (const [k, v] of Object.entries(snap.val() || {})) if (v) objectsByMap.set(k, parseObjects(v));
+        for (const [k, v] of Object.entries(snap.val() || {})) if (v) setObjs(k, parseObjects(v));
         propsLoadedAt = Date.now(); placeIndexAt = 0;
     } catch (e) { /* try again next time */ } finally { propsLoading = false; }
 }
@@ -1568,13 +1589,21 @@ function findLandings(val) {
     }
     return out;
 }
+// a door between maps 2+ apart (not a building and its own map, not a map edge) is only believed once it's been used
+// twice (or by 2 players): real far doors (tunnels, boats) get used again, one-off teleports don't
+const farOnce = l => {
+    if (l.admin || l.edge || edgeRaw(l)) return false;
+    const a = /^m(\d+)_(\d+)/.exec(l.a), b = /^m(\d+)_(\d+)/.exec(l.b);
+    if (!a || !b || Math.max(Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])) < 2) return false;
+    return (l.n || 0) < 2 && (l.voters || 0) < 2;
+};
 const sameSpotMaps = (p, q) => { const a = /^m\d+_\d+/.exec(p), b = /^m\d+_\d+/.exec(q); return !!a && !!b && a[0] === b[0]; };
 const atLanding = l => !l.admin && !l.edge && !edgeRaw(l) && !sameSpotMaps(l.a, l.b) && landingSpots.some(s => s.b === l.b && Math.abs(s.x - l.tx) <= 1 && Math.abs(s.y - l.ty) <= 1);
 function setLinks(val) {
     lastLinksVal = val;
     doorLinks = parseLinks(val);
     landingSpots = findLandings(val);
-    doorLinks = doorLinks.filter(l => !atLanding(l));
+    doorLinks = doorLinks.filter(l => !atLanding(l) && !farOnce(l));
     for (const [a, bs] of Object.entries(layoutDoors || {})) for (const [b, str] of Object.entries(bs || {})) {   // doors added by hand
         const [fx, fy, tx, ty, w, h] = String(str).split('|').map(Number);
         if ([fx, fy, tx, ty].every(Number.isFinite)) { doorLinks = doorLinks.filter(l => !(l.a === a && l.b === b)); const l = { a, b, fx, fy, tx, ty, w: w || 1, h: h || 1, voters: 99, n: 99, admin: true }; l.edge = null; doorLinks.push(l); }
@@ -2943,7 +2972,7 @@ async function poll() {
         if (!document.hidden) for (const map of mapsOnScreen().slice(0, 9)) {   // someone's looking: also NPCs and objects on screen
             const key = keyFor(map);
             const live = await getJson(`world/live/${key}`); if (live) parseLive(map, live); else liveByMap.delete(map);
-            if (!objectsByMap.has(map)) { const pr = await getJson(`world/props/${key}`); if (pr) objectsByMap.set(map, parseObjects(pr)); }
+            if (!objectsByMap.has(map)) { const pr = await getJson(`world/props/${key}`); if (pr) setObjs(map, parseObjects(pr)); }
             setRespawn(map, await getJson(`world/respawn/${key}`));
         }
     } catch (e) { /* try again next round */ }
@@ -2996,7 +3025,7 @@ function syncSubs() {
                 const v = snap.val();
                 if (kind === 'live') { if (v) parseLive(map, v); else liveByMap.delete(map); }
                 else if (kind === 'respawn') setRespawn(map, v);
-                else if (v) objectsByMap.set(map, parseObjects(v));
+                else if (v) setObjs(map, parseObjects(v));
             });
             subs.set(id, { off, last: now });
         }

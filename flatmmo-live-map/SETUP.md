@@ -295,4 +295,9 @@ Worship teleports, scrolls, books, /stuck and deaths change your map just like a
 ## Put a map somewhere else (edit mode)
 
 Click any named map (one with a word in its name) in edit mode: **put it in** lets you choose **automatic** (undo your choice), **the surface**, **its own place**, **Layer 1, 2, 3…**, or any existing **place** (Ghost Mansion, Desert Temple…), then **save**. Saved in `layout/surface/<map>` as true / false / "L2" / "P<a map in that place>"; your choice always wins over the automatic placement. Needs the latest rules.
+- **Far-apart doors need two uses**: a door between maps 2+ apart (not a building and its own map, not a map edge) only shows once it's been used twice or by 2 players (real far doors like tunnels and boats get used again; one-off teleports don't). Script 4.22.0 also waits for 2 uses before sharing those.
+
+## Objects on the wrong map
+
+When you teleport or cross a map edge, the game can keep showing the old map's objects for a while after the map name changes. Script 4.22.0 never saves an objects list for a map if it's (nearly) the same as the list of the map you came from, or one it saw on another map, and no longer saves anyway after 8 seconds. The website hides objects on any two maps whose lists are the same or 90% the same (rooms from one template, like two banks, are allowed to match); they show again once someone with 4.22.0 walks through and saves the right list.
 
