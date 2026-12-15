@@ -629,11 +629,13 @@ async function loadAllProps() {
 let showMobs = (() => { try { return localStorage.getItem('dsLiveMap_mobs') !== '0'; } catch { return true; } })();
 const mobsByMap = new Map();   // map -> [{ name, label, mhp, flags, pts: [{x, y}] }]
 let mobsLoadedAt = 0, mobsLoading = false;
+const MOB_MIN_SEEN = Number.isFinite(C.mobMinSeen) ? C.mobMinSeen : 2;
 const isPet = name => /_pet$/i.test(name || '');   // players' pets follow their owner: shown live, never remembered or searched
 function parseMobs(str) {
     return String(str || '').split(';').filter(Boolean).slice(0, 80).map(r => {
         const [name, label, mhp, flags, spots] = r.split('|');
-        return { name, label: label || '', mhp: +mhp || 0, flags: flags || '', pts: String(spots || '').split(',').filter(Boolean).slice(0, 10).map(s => { const [x, y] = s.split('.').map(Number); return { x, y }; }).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y)) };
+        // spots are x.y.visits: only ones confirmed on enough separate visits show (older spots have no count)
+        return { name, label: label || '', mhp: +mhp || 0, flags: flags || '', pts: String(spots || '').split(',').filter(Boolean).slice(0, 10).map(s => { const [x, y, c] = s.split('.').map(Number); return { x, y, c: Number.isFinite(c) ? c : 0 }; }).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y) && p.c >= MOB_MIN_SEEN) };
     }).filter(m => /^[A-Za-z0-9_.-]{1,40}$/.test(m.name || '') && !isPet(m.name) && m.pts.length);
 }
 // admin edits (layout/mobs/<map>/<name> = "x" to delete it there, or "x.y,x.y" for its spots), always over what scripts saved

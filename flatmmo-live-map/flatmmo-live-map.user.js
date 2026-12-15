@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FlatMMO live map
 // @namespace    https://dsdsksjkajk.github.io/
-// @version      4.22.0
+// @version      4.24.0
 // @description  Shows your FlatMMO position on https://dsdsksjkajk.github.io/flatmmo-live-map/ in real time. No account needed.
 // @match        *://flatmmo.com/play.php*
 // @grant        none
@@ -28,8 +28,8 @@
     /* ---------------- version ----------------
        Keep VERSION the same as @version above. MIN_VERSION in the copy hosted on GitHub decides who must update:
        scripts older than it stop sharing and show "Update needed". Raise it when an old version causes problems. */
-    const VERSION = '4.22.0';
-    const MIN_VERSION = '4.5.0';
+    const VERSION = '4.24.0';
+    const MIN_VERSION = '4.23.0';   // older scripts don't keep the mob visit counts (and saved things onto the wrong maps)
     const vcode = v => String(v).split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [10000, 100, 1][i], 0);   // "4.4.0" -> 40400
 
     /* ---------------- config (same values as config.js on the site) ---------------- */
@@ -319,13 +319,30 @@
     // Spawn points are fixed and each belongs to one mob, so every mob we see gets its own spot and keeps it while it
     // wanders (two mobs seen at once never share one, however close their spawns are). A mob that appears while we watch
     // shows its exact spawn tile: the spot is pinned there, and pinned spots win over guessed ones.
+    // Each spot counts the separate visits it was confirmed on (saved as x.y.count): the website only shows spots seen on
+    // 2+ visits (config mobMinSeen), so a one-off glitch never makes it onto the map. A respawn seen happening counts extra.
     const MOB_R = 4, MOB_TRIM_MS = 30000, MOB_GONE_MS = 45000;
     const mobMem = new Map();   // map -> { types: Map(name -> { label, mhp, flags:Set, cl:[{x,y,n,hit}], most, seen }), state, sent, at, visitAt }
     let mobMap = null, mobUuids = new Set();
+    // the mobs on screen the moment the map changes belong to the map we left: never recorded on the new one
+    let staleMobIds = new Set(), staleFor = null;
+    function markStaleMobs(newMap) {
+        staleFor = newMap; staleMobIds = new Set();
+        // only ones we'd already seen on the old map (if the new map's mobs turn up a moment early, they're not stale)
+        for (const n of Object.values(g(() => npcs, {}) || {})) {
+            const id = n && String(n.uuid || n.id || ''); if (!id) continue;
+            if (!mobUuids || mobUuids.has(id)) staleMobIds.add(id);
+        }
+    }
     function mobStr(types) {
         const out = []; let len = 0;
         for (const [name, t] of [...types].sort((p, q) => p[0].localeCompare(q[0]))) {
-            const spots = [...new Set(rankSpots(t.cl).map(c => c.sx != null ? c.sx + '.' + c.sy : Math.round(c.x) + '.' + Math.round(c.y)))].slice(0, 10);
+            const seen = new Set(), spots = [];
+            for (const c of rankSpots(t.cl)) {
+                const at = c.sx != null ? c.sx + '.' + c.sy : Math.round(c.x) + '.' + Math.round(c.y);
+                if (seen.has(at) || spots.length >= 10) continue; seen.add(at);
+                spots.push(at + '.' + Math.min(99, c.c || 0));
+            }
             if (!spots.length) continue;
             const rec = [name, t.label, Math.min(t.mhp, 999999), [...t.flags].sort().join(''), spots.join(',')].join('|');
             if (len + rec.length + 1 > 9500) break;
@@ -333,7 +350,7 @@
         }
         return out.join(';');
     }
-    const rankSpots = cl => [...cl].sort((p, q) => (q.sx != null) - (p.sx != null) || q.n - p.n);   // pinned spawns first, then most seen
+    const rankSpots = cl => [...cl].sort((p, q) => (q.c || 0) - (p.c || 0) || (q.sx != null) - (p.sx != null) || q.n - p.n);   // most visits, pinned spawns, then most seen
     function mobType(types, name, label, mhp, flags) {
         let t = types.get(name);
         if (!t) { if (types.size >= 60) return null; types.set(name, t = { label: '', mhp: 0, flags: new Set(), cl: [], most: 0, seen: false }); }
@@ -346,7 +363,7 @@
         let rec = mobMem.get(s.map);
         if (!rec) { rec = { types: new Map(), state: 'new', sent: '', at: 0, visitAt: 0 }; mobMem.set(s.map, rec); }
         if (mobMap !== s.map) {   // arrived (again): start this visit's checks afresh
-            mobMap = s.map; rec.visitAt = Date.now(); mobUuids = null; rec.byId = new Map();
+            mobMap = s.map; rec.visitAt = Date.now(); mobUuids = null; rec.byId = new Map(); rec.counted = false;
             for (const t of rec.types.values()) { t.seen = false; for (const c of t.cl) c.hit = false; }
         }
         if (rec.state === 'new') {   // what's already saved for this map, once
@@ -357,8 +374,8 @@
                     const [name, label, mhp, flags, spots] = r.split('|');
                     const t = mobType(rec.types, name, label, +mhp || 0, flags || ''); if (!t) continue;
                     for (const sp of new Set(String(spots || '').split(',').filter(Boolean))) {
-                        const [x, y] = sp.split('.').map(Number);
-                        if (Number.isFinite(x) && Number.isFinite(y) && t.cl.length < 12 && !t.cl.some(c => Math.round(c.x) === x && Math.round(c.y) === y)) t.cl.push({ x, y, n: 3, hit: false });
+                        const [x, y, cnt] = sp.split('.').map(Number);
+                        if (Number.isFinite(x) && Number.isFinite(y) && t.cl.length < 12 && !t.cl.some(c => Math.round(c.x) === x && Math.round(c.y) === y)) t.cl.push({ x, y, n: 3, hit: false, c: Number.isFinite(cnt) ? cnt : 0 });
                     }
                 }
                 rec.sent = mobStr(rec.types);
@@ -372,6 +389,8 @@
             if (!n || n.is_hidden || !n.name) continue;
             const name = String(n.name).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40); if (!name) continue;
             if (/_pet$/i.test(name)) continue;   // players' pets follow their owner around: not worth remembering
+            const nid = String(n.uuid || n.id || '');
+            if (nid && staleFor === s.map && staleMobIds.has(nid)) continue;   // still on screen from the map we left
             const [label, , mhp] = npcInfo(n);
             const t = mobType(rec.types, name, label, mhp, (n.is_aggressive ? 'a' : '') + (mhp > 0 ? 'f' : '')); if (!t) continue;
             t.seen = true; counts.set(name, (counts.get(name) || 0) + 1);
@@ -386,7 +405,7 @@
             const t = rec.types.get(name), used = new Set();
             const settle = (c, m) => {
                 used.add(c); c.hit = true; c.n = Math.min(c.n + 1, 1000);
-                if (m.spawned) { c.sx = m.x; c.sy = m.y; c.x = m.x; c.y = m.y; c.n = Math.min(c.n + 5, 1000); }
+                if (m.spawned) { if (c.sx == null) c.c = (c.c || 0) + 1; c.sx = m.x; c.sy = m.y; c.x = m.x; c.y = m.y; c.n = Math.min(c.n + 5, 1000); }
                 else if (c.sx == null) { const w = Math.min(c.n, 30); c.x = (c.x * w + m.x) / (w + 1); c.y = (c.y * w + m.y) / (w + 1); }
                 if (m.id) rec.byId.set(m.id, c);
             };
@@ -414,6 +433,10 @@
         // tidy up once we've been here long enough to have seen every real spot
         const stay = Date.now() - rec.visitAt;
         if (stay > MOB_TRIM_MS) {
+            if (!rec.counted) {   // one more visit for every spot confirmed on this one (once per visit)
+                rec.counted = true;
+                for (const t of rec.types.values()) if (t.seen) for (const c of t.cl) if (c.hit) c.c = (c.c || 0) + 1;
+            }
             for (const [name, t] of rec.types) {
                 if (t.seen) {
                     t.cl = t.cl.filter(c => c.hit);   // spots nobody has seen it near this visit
@@ -427,13 +450,14 @@
         const r = await writeWithThrottle('mobs', `world/mobs/${keyFor(s.map)}`, str);
         if (r.ok) rec.sent = str;
     }
+    let crowd = 0, mobNoteAt = 0;
     let sceneAt = 0, sceneLast = '', sceneInFlight = false, lookLast = '', objectsSent = {}, objectsAt = 0;
     // When you go through a door, the game swaps the map name and the room's objects at slightly different moments.
     // So after a map change, wait until the objects have really switched over (or long enough that they must have).
     let curMap = null, mapSince = 0, objectsAtChange = '', objsLast = '', objsSince = 0, propsNote = '', propsShown = '';
     // Teleports and map edges can leave the old map's objects in place for a while after the name changes, so a list is
     // never saved for a map if it's (nearly) the same as the list of the map we came from, or one seen on another map.
-    let prevMapObjs = '';
+    let prevMapObjs = '', curMapWasSet = false;
     const objsSeenOn = new Map();   // objects list -> the map it was saved for
     const sameObjs = (x, y) => {
         if (!x || !y) return false; if (x === y) return true;
@@ -445,8 +469,9 @@
         sceneInFlight = true;
         try {
             if (s.map !== curMap) {
-                if (curMap) prevMapObjs = objectsSent[curMap] || objsLast;   // what the map we're leaving really had
-                objectsAtChange = curMap ? objectsOf() : null;   // the first map after loading the page: nothing to wait for
+                if (curMap) prevMapObjs = objectsSent[curMap] || objsLast || '';   // what the map we're leaving had (saved list first)
+                curMapWasSet = !!curMap;   // the first map after loading the page: nothing to wait for
+                if (curMap) markStaleMobs(s.map);
                 curMap = s.map; mapSince = Date.now();
             }
             const since = Date.now() - mapSince;
@@ -454,18 +479,21 @@
             const token = await A.getToken();
             const mapKey = encodeURIComponent(keyFor(s.map));
             await noteMap(s, token);
+            if (lite) return;   // lite mode: position and map name only
             const look = lookOf(Globals.local_username);
             if (look && look !== lookLast) {
                 const r = await fetch(`${DB}/looks/${encodeURIComponent(keyFor(s.name))}.json?auth=${token}`, { method: 'PUT', body: JSON.stringify(look) });
                 if (r.ok) lookLast = look;
             }
             const sc = sceneOf(Globals.local_username), key = sc.npcs + '#' + sc.others;
-            if (Date.now() - sceneAt > SCENE_EVERY_MS && (key !== sceneLast || Date.now() - sceneAt > 10000)) {
+            // busy maps (events like crab rave): the scene is big, so share it less often to keep the connection free
+            crowd = (sc.npcs ? sc.npcs.split(';').length : 0) + (sc.others ? sc.others.split(';').length : 0);
+            const sceneGap = crowd > 100 ? 4000 : crowd > 40 ? 2000 : SCENE_EVERY_MS;
+            if (Date.now() - sceneAt > sceneGap && (key !== sceneLast || Date.now() - sceneAt > 10000)) {
                 sceneAt = Date.now();
                 const r = await writeWithThrottle('live', `world/live/${keyFor(s.map)}`, { t: SV, v: vcode(VERSION), npcs: sc.npcs, others: sc.others });
                 if (r.ok) sceneLast = key;
             }
-            await noteMobs(s, token).catch(() => {});
             const objs = objectsOf();
             if (objs !== objsLast) { objsLast = objs; objsSince = Date.now(); }
             // Busy towns resend their objects all the time (trees chopped, rocks mined…), so don't wait for a long quiet
@@ -473,8 +501,14 @@
             const steady = Date.now() - objsSince > 1200 || since > 10000;
             // still the list of the map we just left (or of another map we've seen)? then the new one hasn't arrived
             const otherMap = [...objsSeenOn].find(([o, m]) => m !== s.map && sameObjs(o, objs));
-            const switched = objs !== objectsAtChange && !sameObjs(objs, prevMapObjs) && !otherMap;
+            const knownHere = !!objs && (objectsSent[s.map] === objs || objsSeenOn.get(objs) === s.map);   // the list we saved for this very map
+            const switched = knownHere || (!!objs && !sameObjs(objs, prevMapObjs) && !otherMap) || (!curMapWasSet && !!objs);
             const n = objs ? objs.split(';').length : 0;
+            // mobs too: after a teleport the old map's mobs stay on screen for a moment, so only note them once this map's
+            // objects have really arrived (or the map has none at all)
+            if ((switched || (!objs && since > 4000)) && steady && Date.now() - mobNoteAt > (crowd > 100 ? 3000 : crowd > 40 ? 1500 : 0)) {
+                mobNoteAt = Date.now(); await noteMobs(s, token).catch(() => {});
+            }
             if (!objs) propsNote = objectsError ? 'error: ' + objectsError + ' (tell the map owner)'
                 : `no objects found (game list: ${(() => { try { return Array.isArray(map_objects) ? map_objects.length + ' items' : typeof map_objects; } catch (e) { return 'missing'; } })()})`;
             else if (objectsSent[s.map] === objs) propsNote = `saved (${n})`;
@@ -557,6 +591,11 @@
 
     /* ---------------- send loop ---------------- */
     let paused = false, inFlight = false, lastSent = null, lastSentAt = 0, backoffUntil = 0;
+    // lite mode: share only your position (no players, mobs, objects, doors or events from your screen), for slow
+    // connections and busy events
+    const LITE_KEY = 'dsLiveMap_lite';
+    let lite = false;
+    try { lite = localStorage.getItem(LITE_KEY) === '1'; } catch (e) { /* ignore */ }
     try { paused = localStorage.getItem(PAUSE_KEY) === '1'; } catch (e) { /* ignore */ }
 
     async function put(state, retried) {
@@ -924,7 +963,8 @@
         <p class="m mapped" hidden style="color:#7CD992"></p>
         <p class="m objs" hidden></p>
         <p class="m upd" hidden></p>
-        <div style="margin-top:8px"><button data-a="pause"></button><button data-a="open">Open map</button><button data-a="mini"></button><button data-a="update" hidden>Update</button></div>
+        <div style="margin-top:8px"><button data-a="pause"></button><button data-a="open">Open map</button><button data-a="mini"></button><button data-a="lite"></button><button data-a="update" hidden>Update</button></div>
+        <p class="m litenote" hidden>Lite mode: only your position is shared. Use it if the game feels laggy.</p>
         <h5>Moving to another browser or PC?</h5>
         <div><button data-a="copy">Copy transfer code</button><button data-a="use">Use a code</button></div>
         <div class="usebox" hidden><input class="code" placeholder="Paste the code from your other browser"><button data-a="apply">Apply</button></div>
@@ -956,6 +996,7 @@
     };
     $('[data-a=update]').onclick = () => window.open(INSTALL_URL, '_blank', 'noopener');
     $('[data-a=mini]').onclick = () => { setMini(!mini.on); renderBox(); };
+    $('[data-a=lite]').onclick = () => { lite = !lite; try { localStorage.setItem(LITE_KEY, lite ? '1' : '0'); } catch (e) { /* ignore */ } renderBox(); };
     $('[data-a=use]').onclick = () => { $('.usebox').hidden = !$('.usebox').hidden; };
     $('[data-a=apply]').onclick = async () => {
         const code = $('.code').value;
@@ -984,6 +1025,8 @@
         $('.state').textContent = updateRequired ? 'not shared' : paused ? 'hidden' : 'shown';
         $('[data-a=pause]').textContent = paused ? 'Show me' : 'Hide me';
         $('[data-a=mini]').textContent = mini.on ? 'Hide mini-map' : 'Mini-map';
+        $('[data-a=lite]').textContent = lite ? 'Lite mode: on' : 'Lite mode: off';
+        $('.litenote').hidden = !lite;
         $('.status').textContent = statusText;
         $('.objs').textContent = propsNote ? 'Buildings and objects here: ' + propsNote : ''; $('.objs').hidden = !propsNote;
         const mp = $('.mapped'), parts = [];
@@ -1138,13 +1181,14 @@
     setStatus(paused ? 'off' : 'wait', paused ? 'Hidden from the map' : 'Starting…');
     renderBox();
     setInterval(tick, SEND_EVERY_MS);
-    setInterval(doorSample, DOOR_SAMPLE_MS);
-    setInterval(shareDoors, 2000);
-    setInterval(lookForSightings, 3000);
-    setInterval(watchResources, 1000);
-    setInterval(countCrowd, 5000);
-    setInterval(shareResources, 500);
-    setInterval(shareSightings, 1000);
+    const full = fn => () => { if (!lite) fn(); };   // these are skipped in lite mode
+    setInterval(full(doorSample), DOOR_SAMPLE_MS);
+    setInterval(full(shareDoors), 2000);
+    setInterval(full(lookForSightings), 3000);
+    setInterval(full(watchResources), 1000);
+    setInterval(full(countCrowd), 5000);
+    setInterval(full(shareResources), 500);
+    setInterval(full(shareSightings), 1000);
     window.addEventListener('pagehide', markOffline);
     checkVersion(); setInterval(checkVersion, 30 * 60 * 1000);
     // tidy the database a few minutes in (random, so not everyone does it at once)

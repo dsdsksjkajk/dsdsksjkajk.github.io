@@ -84,6 +84,8 @@ window.LIVE_CONFIG = {
   // Which wiki area each place (its own view in the menu) belongs to, for grouping the view menu. Groups follow
   // flatmmo.wiki's Areas list, in its order. Each rule: [pattern on the map's word(s), area]. First match wins; places
   // no rule matches go by the area name the game gives them (e.g. "Jafa Outpost Tavern" -> Desert), then "Elsewhere".
+  // a mob spot shows on the map once players have confirmed it on this many separate visits (glitches happen only once)
+  mobMinSeen: 2,
   placeRegionOrder: ['Everbrook', 'Ghost Mansion', 'Mystic Vale', 'Beach', 'Thieves Hideout', 'Hell', 'Omboko', 'Sewer',
     'Pirate Isle', 'Frostvale', 'Desert', 'Volcano', 'Dock Haven', 'Atlas', 'Evil Vale'],
   placeRegions: [

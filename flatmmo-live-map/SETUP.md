@@ -300,4 +300,16 @@ Click any named map (one with a word in its name) in edit mode: **put it in** le
 ## Objects on the wrong map
 
 When you teleport or cross a map edge, the game can keep showing the old map's objects for a while after the map name changes. Script 4.22.0 never saves an objects list for a map if it's (nearly) the same as the list of the map you came from, or one it saw on another map, and no longer saves anyway after 8 seconds. The website hides objects on any two maps whose lists are the same or 90% the same (rooms from one template, like two banks, are allowed to match); they show again once someone with 4.22.0 walks through and saves the right list.
+- **Mobs after a teleport (4.22.1)**: the old map's mobs stay on screen for a moment too, so mobs are only noted once the new map's objects have arrived. 4.22.1 is also the minimum version: older scripts stop sharing and show an update button. After raising the minimum, **clear all mobs** on the admin page once, so the list rebuilds from clean data only.
+
+## Mob spots need two visits (4.23.0)
+
+- Mobs still on screen from the map you just left are never recorded on the new one: the script remembers which mobs (by their id) were there at the moment the map changed, and skips them on the new map however long they linger.
+- Each spot counts the separate visits it was confirmed on (saved as `x.y.visits`): every time someone stays on a map 30 s and sees the mob near the spot, it goes up by one (once per visit); a respawn seen happening counts one extra. The website only shows spots with **2+ visits** (`mobMinSeen` in `config.js`), so a one-off glitch never makes it onto the map. Spots saved by older scripts have no count, so they're hidden until confirmed again.
+- 4.23.0 is the minimum version (older scripts would drop the counts). Needs the latest rules.
+
+## Busy maps and lite mode (4.24.0)
+
+- On busy maps (events like crab rave) the scene (players and mobs on your screen) is big, so it's shared less often: every 0.7 s normally, every 2 s with 40+ players and mobs around, every 4 s with 100+; mob checks slow down the same way. In a test crowd (150 players, 120 mobs) that's about 5× less upload than 4.23.
+- The script's box has **Lite mode**: only your position (and map) is shared, nothing else from your screen. For slow connections or if the game feels laggy.
 
