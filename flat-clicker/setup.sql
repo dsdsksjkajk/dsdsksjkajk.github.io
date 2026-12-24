@@ -49,13 +49,14 @@ alter table public.flat_clicker_chat    enable row level security;
 alter table public.flat_clicker_bans    enable row level security;
 revoke all on public.flat_clicker_players, public.flat_clicker_chat, public.flat_clicker_bans from anon, authenticated;
 
--- The name comes from the login itself (u_<name>@...), because players can edit their own profile data.
+-- The name comes from the login the site made (u_<name>@dsdsksjkajk.github.io), not from the profile, which players can edit.
 -- The profile is only used for upper/lower case, and only when it is the same name.
 create or replace function public.flat_clicker_name() returns text
 language sql stable security definer set search_path = '' as $$
-  select case when lower(raw_user_meta_data->>'username') = n then raw_user_meta_data->>'username' else n end
-  from (select raw_user_meta_data, left(regexp_replace(split_part(lower(email), '@', 1), '^u_', ''), 20) as n
-        from auth.users where id = auth.uid()) u
+  select coalesce((
+    select case when lower(u.raw_user_meta_data->>'username') = n.name then u.raw_user_meta_data->>'username' else n.name end
+    from auth.users u, lateral (select substring(lower(u.email) from '^u_([a-z0-9_]{3,20})@dsdsksjkajk\.github\.io$') as name) n
+    where u.id = auth.uid() and n.name is not null), 'player')
 $$;
 
 -- Turns anything the browser sends into a safe number
