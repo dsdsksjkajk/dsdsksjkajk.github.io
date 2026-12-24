@@ -32,6 +32,9 @@ create table if not exists public.flat_clicker_players (
   look     jsonb            not null default '[]'::jsonb,
   seen_at  timestamptz      not null default now()
 );
+-- best minigame scores (added 24 Dec 2026)
+alter table public.flat_clicker_players add column if not exists mine integer not null default 0;
+alter table public.flat_clicker_players add column if not exists cook integer not null default 0;
 create index if not exists flat_clicker_players_seen_idx on public.flat_clicker_players (seen_at desc);
 create table if not exists public.flat_clicker_chat (
   id         bigint generated always as identity primary key,
@@ -74,15 +77,16 @@ begin
   if exists (select 1 from public.flat_clicker_bans where user_id = me) then raise exception 'You are banned from playing online'; end if;
   nm := public.flat_clicker_name();
   lk := case when jsonb_typeof(p->'look') = 'array' and pg_column_size(p->'look') < 200 then p->'look' else '[]'::jsonb end;
-  insert into public.flat_clicker_players as t (user_id, username, level, coins, bosses, quests, zone, pet, look, seen_at)
+  insert into public.flat_clicker_players as t (user_id, username, level, coins, bosses, quests, mine, cook, zone, pet, look, seen_at)
   values (me, nm,
     public.flat_clicker_num(p->'level', 1000000)::int, public.flat_clicker_num(p->'coins', 1e300),
     public.flat_clicker_num(p->'bosses', 100000000)::int, public.flat_clicker_num(p->'quests', 1000)::int,
+    public.flat_clicker_num(p->'mine', 100)::int, public.flat_clicker_num(p->'cook', 200)::int,
     public.flat_clicker_num(p->'zone', 100)::int,
     case when jsonb_typeof(p->'pet') = 'number' and (p->>'pet')::numeric >= 0 then public.flat_clicker_num(p->'pet', 1000)::int else -1 end,
     lk, now())
   on conflict (user_id) do update set username = excluded.username, level = excluded.level, coins = excluded.coins,
-    bosses = excluded.bosses, quests = excluded.quests, zone = excluded.zone, pet = excluded.pet, look = excluded.look, seen_at = now()
+    bosses = excluded.bosses, quests = excluded.quests, mine = excluded.mine, cook = excluded.cook, zone = excluded.zone, pet = excluded.pet, look = excluded.look, seen_at = now()
     where t.seen_at < now() - interval '2 seconds';
   select jsonb_build_object(
     'online', (select count(*) from public.flat_clicker_players where seen_at > now() - interval '25 seconds'),
@@ -114,11 +118,12 @@ end $$;
 -- 5) Hiscores: anyone can look, even without logging in
 create or replace function public.flat_clicker_hiscores(kind text default 'level') returns jsonb
 language sql stable security definer set search_path = '' as $$
-  select coalesce(jsonb_agg(jsonb_build_object('name', q.username, 'score', q.score) order by q.score desc, q.username), '[]'::jsonb)
-  from (select username, case kind when 'coins' then coins when 'bosses' then bosses when 'quests' then quests else level end as score
+  select coalesce(jsonb_agg(jsonb_build_object('name', q.username, 'score', q.score, 'kind', kind) order by q.score desc, q.username), '[]'::jsonb)
+  from (select username, case kind when 'coins' then coins when 'bosses' then bosses when 'quests' then quests when 'mine' then mine when 'cook' then cook else level end as score
         from public.flat_clicker_players p
         where not exists (select 1 from public.flat_clicker_bans b where b.user_id = p.user_id)
         order by 2 desc, 1 limit 25) q
+  where q.score > 0
 $$;
 
 revoke all on function public.flat_clicker_name(), public.flat_clicker_num(jsonb, double precision), public.flat_clicker_sync(jsonb, bigint),
@@ -126,3 +131,6 @@ revoke all on function public.flat_clicker_name(), public.flat_clicker_num(jsonb
 grant usage on schema public to anon, authenticated;
 grant execute on function public.flat_clicker_sync(jsonb, bigint), public.flat_clicker_say(text) to authenticated;
 grant execute on function public.flat_clicker_hiscores(text) to anon, authenticated;
+
+-- make Supabase's API notice the changes right away
+notify pgrst, 'reload schema';

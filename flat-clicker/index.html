@@ -491,13 +491,13 @@ const panXY=i=>{const g=Math.min(VW/4.3,46);return[VW/2+(i-1.5)*g,VH*(VH<200?.58
 function panNew(i,now){const f=Math.min(FOOD.length-1,R()*(2+NG.n/4)|0),q=Math.max(.55,1-NG.n*.012);NG.pans[i]={f,b:now+300+R()*500,c:(3000+f*260+R()*1900)*q,w:Math.max(720,1400*q)}}
 const panSt=(p,now)=>{const t=now-p.b;return t<0?-1:t<p.c?0:t<p.c+p.w?1:2};
 function burnt(i,now){const[x,y]=panXY(i);NG.burn++;NG.st=0;nessPop('Burnt!',x,y-20,'#ff5a48');sparks(x,y-6,10,'#3a3a3a');shake=3;beep(90,.25,.07,'sawtooth');panNew(i,now);if(NG.burn>=3)cookEnd()}
-function cookEnd(){const n=NG.n,b=NG.burn,g=cps*n*8+hit*n*6,s=Math.min(180,30+n*6);earn(g);S.cn++;S.cb=Math.max(S.cb,n);if(n>=10&&!b)S.cp++;let m=`${b>=3?'You burnt 3 dishes, out of the kitchen!':'Time is up!'} ${n} dish${n==1?'':'es'} cooked`;if(n){m+=`, ${fmt(g)} coins`;if(!buff||buff.m*buff.h<=2){buff={m:2,h:1,t:'Well fed, 2x income',end:performance.now()+s*1000};m+=` and you are well fed: 2x income for ${s} seconds`}}if(n>=40)loot(gi('x7'));gameOver(m+'.',n>=10)}
-function mineEnd(){const d=NG.d,o=NG.ore,g=cps*d*26+hit*d*16,gems=Math.max(0,d-3);earn(g);S.bank[1]+=o;S.bank[5]+=gems;S.on++;S.ob=Math.max(S.ob,d);if(d>=7)loot(gi('x6'));gameOver(`Shift over! ${d} rock${d==1?'':'s'} broken: ${fmt(g)} coins, ${o} ore${gems?` and ${gems} uncut gem${gems>1?'s':''}`:''}.`,d>=5)}
+function cookEnd(){const n=NG.n,b=NG.burn,g=cps*n*8+hit*n*6,s=Math.min(180,30+n*6);earn(g);S.cn++;const best=n>S.cb;S.cb=Math.max(S.cb,n);if(n>=10&&!b)S.cp++;let m=`${b>=3?'You burnt 3 dishes, out of the kitchen!':'Time is up!'} ${n} dish${n==1?'':'es'} cooked`;if(n){m+=`, ${fmt(g)} coins`;if(!buff||buff.m*buff.h<=2){buff={m:2,h:1,t:'Well fed, 2x income',end:performance.now()+s*1000};m+=` and you are well fed: 2x income for ${s} seconds`}}if(n>=40)loot(gi('x7'));gameOver(m+'.'+(best?' New personal best!':''),n>=10)}
+function mineEnd(){const d=NG.d,o=NG.ore,g=cps*d*26+hit*d*16,gems=Math.max(0,d-3);earn(g);S.bank[1]+=o;S.bank[5]+=gems;S.on++;const best=d>S.ob;S.ob=Math.max(S.ob,d);if(d>=7)loot(gi('x6'));gameOver(`Shift over! ${d} rock${d==1?'':'s'} broken: ${fmt(g)} coins, ${o} ore${gems?` and ${gems} uncut gem${gems>1?'s':''}`:''}.${best?' New personal best!':''}`,d>=5)}
 const GAMES={
  mine:{sk:4,lv:10,s:40,map:'Mines',how:'Swing (click) when the marker is in the green. The middle is a perfect hit!',about:()=>`Time your swings and break as many rocks as you can in 40 seconds. Deeper rocks are worth more. ${S.on?`Your best: ${S.ob} rock${S.ob==1?'':'s'}.`:'Break 7 for a prize.'}`,
   init:()=>{const o={d:0,hp:6,ext:0,ore:0,st:0,kick:0,m0:performance.now(),ph0:0,w:.3,z:.5,wait:0};return o},
   click(){const now=performance.now();if(now<NG.wait)return;const p=mark(now),q=Math.abs(p-NG.z),X=VW/2,Y=VH*.56,hitIt=q<NG.w/2,perf=q<NG.w/6,c=ORES[oreAt()][1];NG.kick=1;NG.last=[p,hitIt,now];
-   if(!hitIt){NG.st=0;NG.wait=now+450;nessPop('Miss!',X,Y-34,'#ff8a7a');beep(120,.12,.05,'sawtooth');return}
+   if(!hitIt){NG.st=0;NG.wait=now+1000;nessPop('Miss!',X,Y-34,'#ff8a7a');beep(120,.12,.05,'sawtooth');return}
    NG.st=perf?NG.st+1:0;const n=perf?3:2;NG.hp-=n;NG.wait=now+130;earn(hit*n*3);S.hits++;nessPop(perf?(NG.st>1?`Perfect x${NG.st}!`:'Perfect!'):'Good',X+(R()-.5)*30,Y-34,perf?'#ffff45':'#fff');sparks(X,Y-16,perf?16:8,c);shake=Math.max(shake,perf?3:1);beep(perf?700+NG.st*60:380,.07,.05);
    if(NG.st&&NG.st%3==0&&NG.ext<10){NG.ext+=2;NG.end+=2000;nessPop('+2 seconds',X,Y-48,'#5fe04a')}
    if(NG.hp<=0){const k=oreAt();NG.ore+=4+k*2;NG.d++;NG.hp=6+Math.min(6,NG.d);sparks(X,Y-14,26,c);shake=5;nessPop(ORES[k][0]+' broken!',X,Y-22,c=='#26282c'?'#fff':c);beep(160,.2,.07,'triangle')}
@@ -702,7 +702,7 @@ const COL=['#d9483b','#3f7fd6','#e9a52c','#54a94b','#a158cf','#e07fae','#2fa7a0'
 /* online.js (only on the website) feeds real players and chat in here */
 const lookOf=eq=>{const o=S.eq;S.eq=[0,1,2,3,4].map(k=>{const g=Array.isArray(eq)&&gi(eq[k]);return g&&g.k==k?g.id:null});const p=look(),key=S.eq.join();S.eq=o;return[key,p]};
 const API=self.FlatClicker={on:false,count:1,onsay:null,changed:null,state:()=>{save();return S},load:d=>{backup();load(d);save()},reset:()=>{backup();restart(fresh())},progress:d=>{d=clean(d);return[d.era||0,d.all||0]},say:(t,c)=>say(t,c),line:(n,t)=>line(n,t),
- me:()=>({level:S.lv.reduce((a,b)=>a+b,0),coins:S.all,bosses:S.boss,quests:S.qd.length,zone:S.zone,look:S.eq,pet:S.pet}),name:n=>{S.name=n;$('nm').value=n;$('nm').disabled=!!API.on},note:t=>{$('saveinfo').textContent=t},
+ me:()=>({level:S.lv.reduce((a,b)=>a+b,0),coins:S.all,bosses:S.boss,quests:S.qd.length,mine:S.ob,cook:S.cb,zone:S.zone,look:S.eq,pet:S.pet}),name:n=>{S.name=n;$('nm').value=n;$('nm').disabled=!!API.on},note:t=>{$('saveinfo').textContent=t},
  online:v=>{API.on=v;document.body.classList.toggle('online',v);folk=[];$('nm').disabled=v;crew()},
  players:a=>{const m=new Map(a.map(p=>[p.id,p]));folk=folk.filter(f=>f.rp&&m.has(f.rp.id));for(const p of a.slice(0,VW<230?3:8)){const[key,ops]=lookOf(p.look),d={id:p.id,name:String(p.name).slice(0,20),lvl:Math.floor(+p.level)||0,key,ops,pet:PT[p.pet]?p.pet:-1},f=folk.find(f=>f.rp.id==p.id);if(f)f.rp=d;else folk.push({rp:d,i:0,x:R()<.5?-10:VW+10,y:VH*.68,tx:0,ty:0,w:0})}}};
 function crew(){if(API.on)return;S.lv.forEach((l,i)=>{const e=folk.find(f=>f.i===i);if(l&&!e)folk.push({i,x:R()<.5?-10:VW+10,y:VH*.68,tx:0,ty:0,w:0})});const top=S.lv.map((l,i)=>l?i:-1).filter(i=>i>=0).slice(VW<230?-2:-5);folk=folk.filter(f=>top.includes(f.i))}
@@ -917,5 +917,5 @@ self.claude?.hot?.snapshot?.(()=>{save();return{}});
 requestAnimationFrame(frame);link();
 }
 </script><script src="config.js?v=1"></script>
-<script src="online.js?v=1"></script>
+<script src="online.js?v=2"></script>
 </body></html>

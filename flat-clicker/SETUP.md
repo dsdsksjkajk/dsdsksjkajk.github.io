@@ -19,6 +19,9 @@ It uses the **same Supabase project and the same logins as Idle MMO**, so there 
     </li>
 ```
 
+## Already set up before 24 Dec 2026, 19:30?
+Run `flat-clicker/setup.sql` again. It keeps everyone's progress and scores, adds the Ore rush and Kitchen rush hiscores, and makes sure names can't be faked.
+
 ## Bringing your save over from Claude
 In the Claude version: **Log tab -> Move your save -> Copy my code**. In the website version: paste it in the same place and press **Load this code**.
 
@@ -35,4 +38,4 @@ In the Claude version: **Log tab -> Move your save -> Copy my code**. In the web
   `insert into public.flat_clicker_bans select id from auth.users where email = 'u_<their username, lowercase>@dsdsksjkajk.github.io';`
 
 ## Updating the game
-After changing `config.js` or `online.js`, bump the `?v=1` at the bottom of `index.html` so browsers fetch the new one.
+After changing `config.js` or `online.js`, bump the `?v=` number at the bottom of `index.html` so browsers fetch the new one.
