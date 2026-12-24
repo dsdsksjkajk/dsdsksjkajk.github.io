@@ -913,7 +913,9 @@ $('cpy').addEventListener('click',async()=>{save();$('code').value=enc(S);$('cod
 $('imp').addEventListener('click',()=>{let d;try{d=dec($('code').value);if(!d||!Array.isArray(d.lv))throw 0}catch{$('cmsg').textContent='That is not a Flat Clicker save code.';return}backup();const e=S.era;load({...d,era:Math.max(e,+d.era||0)+1});save();cloud();if(API.changed)API.changed();$('code').value='';$('cmsg').textContent=`Loaded! Total level ${S.lv.reduce((a,b)=>a+b,0)}.`});
 const sl=()=>{$('snd').textContent='Sound: '+(S.mute?'off':'on');$('snd2').textContent=S.mute?'Sound off':'Sound on'};$('snd2').onclick=()=>$('snd').click();
 const HI=['hi','sup','gz','lol','ok','same','no idea tbh','ask in discord','check the wiki','trade?','afk sorry','brb'];
-$('say').addEventListener('keydown',e=>{if(e.key!='Enter')return;const t=e.target.value.trim();if(!t)return;e.target.value='';const p=document.createElement('p');p.textContent=(S.name||'You')+': '+t;if(API.on&&API.onsay){API.onsay(t);return}$('chat').append(p);if(R()<.7)setTimeout(()=>say(pick(HI),'',pick(NM)),900+R()*1800)});$('snd').onclick=()=>{S.mute=!S.mute;sl();beep(600)};
+/* press / to start chatting, Esc to leave */
+addEventListener('keydown',e=>{const box=$('say'),t=e.target;if(e.key!='/'||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||e.repeat||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||document.querySelector('dialog[open]')||!box.offsetParent)return;e.preventDefault();box.focus()});
+$('say').addEventListener('keydown',e=>{if(e.key=='Escape'||e.key=='Enter'&&!e.target.value.trim())return e.target.blur();if(e.key!='Enter')return;const t=e.target.value.trim();if(!t)return;e.target.value='';const p=document.createElement('p');p.textContent=(S.name||'You')+': '+t;if(API.on&&API.onsay){API.onsay(t);return}$('chat').append(p);if(R()<.7)setTimeout(()=>say(pick(HI),'',pick(NM)),900+R()*1800)});$('snd').onclick=()=>{S.mute=!S.mute;sl();beep(600)};
 
 /* ---------- saving: this browser at once, then a private copy per player ---------- */
 const KEY='flat-clicker-save';let doc=null;
