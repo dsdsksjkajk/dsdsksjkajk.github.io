@@ -132,6 +132,7 @@ nav{gap:4px}nav img{max-width:100%}nav button{flex:1 1 0;max-width:52px;min-heig
 nav button[hidden],[hidden]{display:none!important}nav button.new{animation:pop .5s 4 alternate}@keyframes pop{to{background:#ffff9a}}
 #code{width:100%;height:74px;font:400 14px var(--px);border:1px solid #aebbc4;border-radius:5px;padding:6px;background:#fff;color:#111;resize:vertical}
 body.online #pl{color:#6fdc5a}
+#wb{height:12px;background:#000;border:1px solid #000;margin:0 0 10px}#wbi{height:100%;width:0;background:#5fb8ff}#buff{text-align:center;white-space:normal!important;width:max-content;max-width:calc(100% - 20px)}
 #doll{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:8px;align-items:center;background:#e0e0e0;border:1px solid #b9cbd6;padding:8px;margin:6px 0}
 #dimg{width:100%;max-width:120px;height:130px;object-fit:contain;image-rendering:pixelated;margin:auto}
 #worn{font:700 14px/1.6 var(--px)}#worn span{display:block;color:#4a4238;font-weight:400}
@@ -162,6 +163,7 @@ body.online #pl{color:#6fdc5a}
     <button role="tab" id="t-gear" data-t="gear" aria-selected="false" aria-label="Equipment" title="Equipment">Gear<i id="gn"></i></button>
     <button role="tab" id="t-market" data-t="market" aria-selected="false" aria-label="Quests" title="Quests">Quests<i id="qn"></i></button>
     <button role="tab" id="t-bank" data-t="bank" aria-selected="false" aria-label="Bank and market" title="Bank and market">Bank<i id="bn"></i></button>
+    <button role="tab" id="t-pray" data-t="pray" aria-selected="false" aria-label="Worship" title="Worship">Worship<i id="wn"></i></button>
     <button role="tab" id="t-travel" data-t="travel" aria-selected="false" aria-label="Travel" title="Travel">Travel</button>
     <button role="tab" id="t-me" data-t="me" aria-selected="false" aria-label="Log" title="Log">Log</button>
   </nav>
@@ -181,6 +183,10 @@ body.online #pl{color:#6fdc5a}
     <div id="h-tr"><h2>Treasure</h2><p id="tmt"></p><div id="chs" class="sl"></div></div>
     <div id="h-gem"><h2>Gem necklace</h2><p>Tap a gem to set it in the necklace. Tap a set gem to take it out.</p><div id="skt" class="sl"></div><div id="gms" class="sl"></div><button class="btn" id="cut">Cut 10 uncut gems</button><button class="btn" id="fuse">Swap 3 matching gems up</button></div>
     <div id="h-po"><h2>Potions</h2><p>One potion or shiny bonus runs at a time.</p><div id="po"></div></div></div>
+  <div class="pane" id="pray"><h2>Worship</h2><p id="wt"></p><div id="wb"><div id="wbi"></div></div>
+    <button class="btn big" id="bury">Bury all bones</button><button class="btn" id="bury10">Bury 10</button>
+    <h2>Prayers <span id="wpn"></span></h2><p>Walk into any cemetery to refill your points. One boost runs at a time, and it stacks with potions.</p><div id="prs"></div>
+    <h2>Prayer statues</h2><p id="stt"></p><button class="btn" id="fix"></button><button class="btn" id="kneel"></button></div>
   <div class="pane" id="travel"></div>
   <div class="pane" id="me">
     <h2>Rebirth</h2><p id="rbt"></p><button class="btn big" id="rb">Rebirth</button>
@@ -399,7 +405,8 @@ const MAPS=[
  [['Jafa Outpost','Supplier',['Desert Mage','Cactus'],[['house',-.75,-26],['well',.76,16]],{}],
   ['Archeology Site','Archeologist',['Scorpion'],[['tent',-.75,-10],['tent',.78,10],['barrel',-.6,30]],{}],
   ['Mummy room','Dark Ali',['Mummy'],[['tomb',-.72,6],['tomb',.78,6],['torch',-.5,-34],['torch',.9,-34]],{wall:2}],
-  ['Northern Fields','Water Merchant',['Cactus','Scorpion'],[['sign',-.7,18]],{}]],
+  ['Northern Fields','Water Merchant',['Cactus','Scorpion'],[['sign',-.7,18]],{}],
+  ['Jafa Crypts','Crypt Keeper',['Mummy'],[['grave',-.82,-14],['grave',-.6,-30],['grave',.72,14],['tomb',.86,-6]],{}]],
  [['Layer 1','Dwarf',['Hell Goblin','Hell Slime'],[['ladder',-.7,16]],{cave:1}],
   ['Gem Converter','Dwarf',['Promethium ore','Titanium ore'],[['altar',.76,14]],{cave:1}],
   ['Charcoal Wall','Dwarf',['Charcoal wall'],[['cave',-.72,-14]],{cave:1}],
@@ -537,6 +544,27 @@ const ofPay=o=>o.b?IT[o.i][2]*o.m*o.n*worth()*gsum('sell')*.99:Math.max(200,o.s*
 const ofName=o=>o.g!=null?GM[o.g][0]:o.c!=null?CHS[0][0]:`${o.n} ${IT[o.i][0].toLowerCase()}`;
 const ofOk=o=>o.b?S.bank[o.i]>=o.n:S.coins>=ofPay(o);
 function trade(k){const o=OF[k];if(!o||!ofOk(o))return;const p=ofPay(o);if(o.b){S.bank[o.i]-=o.n;S.sold+=o.n;earn(p);say(`You sell ${ofName(o)} to ${o.w} for ${fmt(p)} coins.`,'sys')}else{S.coins-=p;if(o.g!=null)S.gm[o.g]++;else if(o.c!=null)S.ch[0]++;else S.bank[o.i]+=o.n;say(`You buy ${ofName(o)} from ${o.w} for ${fmt(p)} coins.`,'sys')}OF[k]=newOffer();if(R()<.4)setTimeout(()=>gz('ty','',o.w),900);bought()}
+const PRAY=[
+ ['Teleport',5,3,'Takes you straight to the spot on your treasure map',()=>{if(!S.tm)return'You need a treasure map for that.';const t=S.tm;if(S.zone!=t[0])go(t[0]);mapI=t[1];mapK=0;mapAt=performance.now();place();build();spawn()}],
+ ['Remote Selling',7,5,'Sells your logs, ore, fish and crops to the undead at the best price',()=>{let g=0,n=0;for(const i of[0,1,3,4]){g+=S.bank[i]*IT[i][2]*2*gsum('sell')*(cps+hit*2);n+=S.bank[i];S.bank[i]=0}if(!n)return'You have nothing to sell.';S.sold+=n;earn(g);say(`The undead buy ${n} items for ${fmt(g)} coins.`,'sys')}],
+ ['Dig Anywhere',9,0,'Always on: now and then you dig up an uncut gem'],
+ ['Focus',30,5,'Clicks are 3x as strong for 60 seconds',()=>{pr={h:3,s:60,t:'Focus, 3x clicks'}}],
+ ['Hell Bury',35,0,'Always on: bones in Hell bury themselves for double XP'],
+ ['Mass Pickup',55,6,'Everything drops twice as many items for 60 seconds',()=>{pr={h:1,d:1,s:60,t:'Mass Pickup, 2x items'}}],
+ ['Clarity',60,15,'Clicks are 8x as strong for 60 seconds',()=>{pr={h:8,s:60,t:'Clarity, 8x clicks'}}]];
+const PIC=[[['e',16,16,13,13,'#3f7fe0'],['e',16,16,8.5,8.5,'#8fc4ff',1],['e',16,16,4,4,W,1]],SK[7].ic,[['l',22,4,13,18,3,'#8a5a34'],['p',[8,16,17,21,13,30,5,28,4,21],'#aeb8c2']],[['e',16,16,14,8.5,'#fbf4e2'],['e',16,16,6.5,7,'#5fb8ff'],['e',16,16,2.8,3.2,'#1a1210',1]],[['p',[7,29,4,17,10,20,13,5,20,14,25,8,27,24,24,29],'#f2622e'],['l',10,26,21,17,3,'#f5eeda'],['e',9,27,2.4,2.4,'#f5eeda'],['e',22,16,2.4,2.4,'#f5eeda']],[['e',16,20,11,10,'#8f6a3a'],['r',10,7,12,4,'#5e4426'],['l',16,15,16,25,2.4,'#ffff9a'],['l',11,20,21,20,2.4,'#ffff9a']],[['p',[16,1,20,12,31,12,22,19,25,30,16,23,7,30,10,19,1,12,12,12],'#ffe14d']]];
+const STAT=[['Bronze',50,60],['Iron',100,100],['Silver',200,150],['Gold',400,200],['Promethium',700,225],['Titanium',1000,330]];
+const today=()=>{const d=new Date;return d.getFullYear()*1e4+(d.getMonth()+1)*100+d.getDate()},statXP=()=>STAT.slice(0,S.stn).reduce((a,q)=>a+q[2],0);
+function faithXP(x){const a=faith();S.fxp+=x;const b=faith();if(b>a){S.wp=Math.min(b,S.wp+b-a);calc();jingle();const n=PRAY.filter(q=>q[1]>a&&q[1]<=b).map(q=>q[0]);say(`Faith level ${b}!${n.length?` You learn ${n.join(', ').replace(/, ([^,]*)$/,' and $1')}.`:''}`,'sys');gz('gz','',pick(NM))}}
+function bury(n){n=Math.min(n,S.bank[2]);if(n<1)return;S.bank[2]-=n;S.bur+=n;beep(180,.12,.05,'triangle');say(`You bury ${n} bone${n==1?'':'s'} for ${n*7} XP.`);faithXP(n*7);bought()}
+function holy(){if(!/Cemetery|Crypts/.test(MP()[0])||!S.fxp)return;const m=faith(),n=performance.now();if(S.wp>=m||n-wpAt<120000)return;S.wp=m;wpAt=n;say(`The cemetery refills your prayer points: ${m}/${m}.`,'sys');beep(660,.3,.04,'sine')}
+function cast(i){const q=PRAY[i];if(!q[4]||faith()<q[1]||S.wp<q[2])return;if(NG)return say('Finish your minigame first.','bad');if(tgt&&tgt.boss&&i==0)return say('Not during a boss fight!','bad');const e=q[4]();if(e)return say(e,'bad');S.wp-=q[2];if(pr&&pr.s)pr={...pr,end:performance.now()+pr.s*1000,s:0};if(i>2)say(`You use ${q[0]}.`,'sys');beep(520,.2,.05,'sine');beep(780,.25,.04,'sine',.1);bought()}
+let sigP='';function worship(){const l=faith(),a=fNeed(l),b=fNeed(l+1),g=String(l);set($('wt'),`Faith level ${l}. ${l<99?`${(b-S.fxp).toLocaleString()} XP to level ${l+1}. `:''}Bones give 7 XP each. Every level adds a prayer point and 0.5% income.`);$('wbi').style.width=(l<99?(S.fxp-a)/(b-a)*100:100)+'%';set($('wpn'),`${S.wp}/${l}`);
+ set($('bury'),S.bank[2]?`Bury all ${S.bank[2]} bones`:'No bones to bury');$('bury').disabled=!S.bank[2];$('bury10').disabled=S.bank[2]<10;
+ if(g!==sigP){sigP=g;$('prs').innerHTML=PRAY.map((q,i)=>row('y'+i,url('py'+i,PIC[i]),q[0],l<q[1]?'Level '+q[1]:q[2]?q[2]+' points':'Always on',q[3])).join('')}
+ PRAY.forEach((q,i)=>dis($('y'+i),l<q[1]||(q[4]&&S.wp<q[2])));
+ const n=STAT[S.stn],done=S.std==today();set($('stt'),`${S.stn?`You have repaired ${S.stn} of ${STAT.length}. `:'Repair old statues with ore, then pray once a day. '}${S.stn?`Praying gives ${statXP()} XP and ${S.stn*5} bones, once a day.`:''}`);
+ $('fix').hidden=!n;if(n){set($('fix'),`Repair ${n[0]} statue: ${n[1]} ore`);$('fix').disabled=S.bank[1]<n[1]}$('kneel').hidden=!S.stn;$('kneel').disabled=done;set($('kneel'),done?'Prayed today':'Pray at the statues')}
 /* monster log */
 const ML=Z.flatMap((z,i)=>[...z.mm.map(a=>[a[0],MOB[a[1]],i]),...z.g.map(a=>[a[0],TY[a[1]](a[1]=='rock'?z.c[5]:a[2]||z.c[4],a[2]||z.c[6]),i])]).filter((a,i,l)=>l.findIndex(b=>b[0]==a[0])==i);
 const star=n=>n>=1000?3:n>=100?2:n>=10?1:0,stars=()=>Object.values(S.mon).reduce((a,n)=>a+star(n),0);
@@ -559,7 +587,7 @@ function presents(){prs=[];if(!XMAS)return;const n=R()<.35?2:R()<.75?1:0;for(let
 function grab(q){const[x,y]=pAt(q);prs.splice(prs.indexOf(q),1);S.pres++;const g=cps*30+hit*15;earn(g);burst(x,y,14,q.c);fx.push({t:`Present ${S.pres}${S.gear.x4?'':'/60'}`,x:x-GX,y:y-10,b:performance.now(),c:1});jingle();if(S.pres==60&&!S.gear.x4)say('60 presents! Take them to Santa at the Mining Entrance in Everbrook.','sys');paint()}
 function santa(){if(S.gear.x4)return line('Santa','Ho ho ho! That hat suits you. Merry Christmas!');if(S.pres<60)return line('Santa',`Ho ho ho! I dropped my presents all over the world. Bring me 60 and the hat is yours. You have ${S.pres}.`);line('Santa','You found them! Merry Christmas!');S.pres-=60;loot(gi('x4'));S.eq[4]='x4';rain(26);bought()}
 let mapI=0,mapK=0,mapAt=-9999;const MP=()=>MAPS[S.zone][mapI%MAPS[S.zone].length];
-function place(){presents();$('place').firstChild.textContent=`${Z[S.zone].n} (${MP()[0]}) `}
+function place(){presents();holy();$('place').firstChild.textContent=`${Z[S.zone].n} (${MP()[0]}) `}
 function walk(){if(NG)return;mapI=(mapI+1)%MAPS[S.zone].length;mapK=0;mapAt=performance.now();place();build();folk.forEach(f=>{f.x=R()<.5?-14:VW+14;f.w=0})}
 const TN=z=>[...z.g,...z.mm].map(a=>a[0]).join(', ');
 const ZB=[[8,3,6],[9],[4],[5],[6,3],[1,9],[2],[10],[7,0]];
@@ -569,16 +597,20 @@ const PO=[['Large Farming Potion','All income 3x for 60 seconds',[0,0,0,8,8,0],'
 const flask=c=>[['r',13,3,6,9,'#cfeaf2'],['r',12,1,8,3,stick],['e',16,21,10,9.5,'#cfeaf2'],['p',[7,19,25,19,24,26,16,30,8,26],c]];
 /* pets: name, sprite, where it drops */
 const ZP=p=>Z.find(z=>z.p==p),PT=[...['Baby Chicken','Baby Mage','Baby Yeti','Baby Crab','Baby Ghost','Fire Spirit','Baby Mummy','Baby Monk'].map((n,i)=>[n,MOB[ZP(i).m],ZP(i).n+' monsters, 1 in 120']),['Ent Pet',tree('#8fd05a'),'Any tree, 1 in 250'],['Mining Pet',rock('#b7a98f','#ef4f8b'),'Any ore, 1 in 250'],['Evil Tree Pet',MOB.stump,'Any boss, 1 in 10'],['Golden Chicken',MOB.chicken.map(o=>o[0]=='e'&&!o[6]?[...o.slice(0,5),'#ffd047']:o),'Any shiny, 1 in 8'],['Raccoon Pet',MOB.raccoon,'Catching thieves, 1 in 12'],['Baby Gorilla',MOB.gorilla,'Omboko monsters, 1 in 120'],['Seagull Pet',MOB.gull,'Any fishing spot, 1 in 200'],['Baby Nessie',MOB.nessie,'Lochness points shop']];
-const AC=[['First swing','Hit something',s=>s.hits>=1],['Lumber legs','Fell 25 targets',s=>s.kills>=25],['Tick manipulation','Hit 1,000 times',s=>s.hits>=1000],['Carpal tunnel','Hit 10,000 times',s=>s.hits>=1e4],['Pocket money','Earn 1,000 coins',s=>s.all>=1e3],['Bank tab two','Earn 1M coins',s=>s.all>=1e6],['Market flipper','Earn 1B coins',s=>s.all>=1e9],['Whale','Earn 1T coins',s=>s.all>=1e12],['Dabbler','Train 6 skills',s=>s.lv.filter(x=>x).length>=6],['Jack of all','Train every skill',s=>s.lv.every(x=>x)],['First 99','Get a skill to 99',s=>s.lv.some(x=>x>=99)],['Total level 500','Reach 500 total levels',s=>s.lv.reduce((a,b)=>a+b)>=500],['Boss flag','Beat a boss',s=>s.boss>=1],['Boss farmer','Beat 15 bosses',s=>s.boss>=15],['Ooh, shiny','Break a shiny',s=>s.shiny>=1],['Tourist','Visit every area',s=>s.zones>=Z.length],['Dragon gear','Own any dragon tool',s=>s.up.some(u=>/_6$/.test(u)||u=='c9')],['Born again','Rebirth once',s=>s.orbs>=1],['Best friend','Find a pet',s=>s.pets.length>=1],['Zookeeper','Find 6 pets',s=>s.pets.length>=6],['Gotta pet them all','Find every pet',s=>s.pets.length>=PT.length],['Freelancer','Get 5 quest points',s=>s.qp>=5],['Full time job','Get 50 quest points',s=>s.qp>=50],['Merchant','Sell 500 items',s=>s.sold>=500],['Bank standing','Hold 200 items at once',s=>s.bank.reduce((a,b)=>a+b)>=200],['Potion seller','Brew 10 potions',s=>s.brews>=10],['Flag wall','Beat every boss',s=>Object.keys(s.flags).length>=BO.length],['Boss nightmare','Beat 100 bosses',s=>s.boss>=100],['Total level 1,500','Reach 1,500 total levels',s=>s.lv.reduce((a,b)=>a+b)>=1500],['Post-capitalism','Earn 1Qi coins',s=>s.all>=1e18],['Orb pondering','Own 100 orbs',s=>s.orbs>=100],['Forest enemy','Beat 2,500 targets',s=>s.kills>=2500],['Bullseye','Hit 250 bonus rings',s=>s.weak>=250],['Thief catcher','Catch 10 thieves',s=>s.thief>=10],['Geared up','Find a piece of armour',s=>Object.keys(s.gear).length>=1],['Fashionscape','Wear a full set',()=>!!fullSet()],['Hoarder','Find 20 pieces of gear',s=>Object.keys(s.gear).length>=20],['X marks the spot','Dig up a chest',s=>s.dug>=1],['Treasure hunter','Open 10 chests',s=>s.opened>=10],['Bling','Fill the gem necklace',s=>s.sock.every(g=>g!=null)],['Black Pearl','Find a Black Pearl',s=>s.gm[4]>0||s.sock.includes(4)],['Nessie hunter','Beat Nessie',s=>s.nw>=1],['Loch legend','Beat Nessie 10 times',s=>s.nw>=10],['Merry Christmas','Get the Santa Hat',s=>!!s.gear.x4],['Untouchable','Beat a boss without being hit',s=>s.flaw>=1],['Pro bosser','Beat 25 bosses without being hit',s=>s.flaw>=25],['Trophy cabinet','Get every boss trophy',s=>GI.filter(g=>g.c=='B').every(g=>s.gear[g.id])],['Titanium lungs','Break 7 rocks in one Ore rush',s=>s.ob>=7],['Deep digger','Break 12 rocks in one Ore rush',s=>s.ob>=12],['Well done','Cook 40 dishes in one Kitchen rush',s=>s.cb>=40],['Clean kitchen','Cook 10 or more and burn nothing',s=>s.cp>=1],['Quest cape','Finish every quest',s=>s.qd.length>=QU.length],['Side quester','Finish 5 quests',s=>s.qd.length>=5],['Stargazer','Earn 25 monster log stars',()=>stars()>=25],['Best in slot','Get a piece to +10',s=>Object.values(s.gear).some(x=>x>=11)]];
+const AC=[['First swing','Hit something',s=>s.hits>=1],['Lumber legs','Fell 25 targets',s=>s.kills>=25],['Tick manipulation','Hit 1,000 times',s=>s.hits>=1000],['Carpal tunnel','Hit 10,000 times',s=>s.hits>=1e4],['Pocket money','Earn 1,000 coins',s=>s.all>=1e3],['Bank tab two','Earn 1M coins',s=>s.all>=1e6],['Market flipper','Earn 1B coins',s=>s.all>=1e9],['Whale','Earn 1T coins',s=>s.all>=1e12],['Dabbler','Train 6 skills',s=>s.lv.filter(x=>x).length>=6],['Jack of all','Train every skill',s=>s.lv.every(x=>x)],['First 99','Get a skill to 99',s=>s.lv.some(x=>x>=99)],['Total level 500','Reach 500 total levels',s=>s.lv.reduce((a,b)=>a+b)>=500],['Boss flag','Beat a boss',s=>s.boss>=1],['Boss farmer','Beat 15 bosses',s=>s.boss>=15],['Ooh, shiny','Break a shiny',s=>s.shiny>=1],['Tourist','Visit every area',s=>s.zones>=Z.length],['Dragon gear','Own any dragon tool',s=>s.up.some(u=>/_6$/.test(u)||u=='c9')],['Born again','Rebirth once',s=>s.orbs>=1],['Best friend','Find a pet',s=>s.pets.length>=1],['Zookeeper','Find 6 pets',s=>s.pets.length>=6],['Gotta pet them all','Find every pet',s=>s.pets.length>=PT.length],['Freelancer','Get 5 quest points',s=>s.qp>=5],['Full time job','Get 50 quest points',s=>s.qp>=50],['Merchant','Sell 500 items',s=>s.sold>=500],['Bank standing','Hold 200 items at once',s=>s.bank.reduce((a,b)=>a+b)>=200],['Potion seller','Brew 10 potions',s=>s.brews>=10],['Flag wall','Beat every boss',s=>Object.keys(s.flags).length>=BO.length],['Boss nightmare','Beat 100 bosses',s=>s.boss>=100],['Total level 1,500','Reach 1,500 total levels',s=>s.lv.reduce((a,b)=>a+b)>=1500],['Post-capitalism','Earn 1Qi coins',s=>s.all>=1e18],['Orb pondering','Own 100 orbs',s=>s.orbs>=100],['Forest enemy','Beat 2,500 targets',s=>s.kills>=2500],['Bullseye','Hit 250 bonus rings',s=>s.weak>=250],['Thief catcher','Catch 10 thieves',s=>s.thief>=10],['Geared up','Find a piece of armour',s=>Object.keys(s.gear).length>=1],['Fashionscape','Wear a full set',()=>!!fullSet()],['Hoarder','Find 20 pieces of gear',s=>Object.keys(s.gear).length>=20],['X marks the spot','Dig up a chest',s=>s.dug>=1],['Treasure hunter','Open 10 chests',s=>s.opened>=10],['Bling','Fill the gem necklace',s=>s.sock.every(g=>g!=null)],['Black Pearl','Find a Black Pearl',s=>s.gm[4]>0||s.sock.includes(4)],['Nessie hunter','Beat Nessie',s=>s.nw>=1],['Loch legend','Beat Nessie 10 times',s=>s.nw>=10],['Merry Christmas','Get the Santa Hat',s=>!!s.gear.x4],['Untouchable','Beat a boss without being hit',s=>s.flaw>=1],['Pro bosser','Beat 25 bosses without being hit',s=>s.flaw>=25],['Trophy cabinet','Get every boss trophy',s=>GI.filter(g=>g.c=='B').every(g=>s.gear[g.id])],['Titanium lungs','Break 7 rocks in one Ore rush',s=>s.ob>=7],['Deep digger','Break 12 rocks in one Ore rush',s=>s.ob>=12],['Well done','Cook 40 dishes in one Kitchen rush',s=>s.cb>=40],['Clean kitchen','Cook 10 or more and burn nothing',s=>s.cp>=1],['Rest in peace','Bury 100 bones',s=>s.bur>=100],['Focused','Reach faith level 30',()=>faith()>=30],['Crystal clear','Reach faith level 60',()=>faith()>=60],['Restorer','Repair every prayer statue',s=>s.stn>=STAT.length],['Quest cape','Finish every quest',s=>s.qd.length>=QU.length],['Side quester','Finish 5 quests',s=>s.qd.length>=5],['Stargazer','Earn 25 monster log stars',()=>stars()>=25],['Best in slot','Get a piece to +10',s=>Object.values(s.gear).some(x=>x>=11)]];
 
 /* ---------- state ---------- */
-const fresh=()=>({v:1,era:0,at:Date.now(),coins:0,run:0,all:0,hits:0,kills:0,boss:0,shiny:0,lv:SK.map(()=>0),up:[],zones:1,zone:0,ach:[],orbs:0,mute:false,ui:[],pets:[],pet:-1,flags:{},qp:0,sold:0,brews:0,weak:0,thief:0,flaw:0,ob:0,on:0,cb:0,cn:0,cp:0,pres:0,lp:0,nw:0,ch:[0,0],gm:[0,0,0,0,0],sock:[null,null,null,null,null],tm:null,dug:0,opened:0,qd:[],mon:{},gear:{},eq:[null,null,null,null,null],gnew:0,name:'',m5:1,t:0,bank:IT.map(()=>0),mk:IT.map(()=>1),q:[]});
+const fresh=()=>({v:1,era:0,at:Date.now(),coins:0,run:0,all:0,hits:0,kills:0,boss:0,shiny:0,lv:SK.map(()=>0),up:[],zones:1,zone:0,ach:[],orbs:0,mute:false,ui:[],pets:[],pet:-1,flags:{},qp:0,sold:0,brews:0,weak:0,thief:0,flaw:0,fxp:0,wp:1,bur:0,stn:0,std:0,ob:0,on:0,cb:0,cn:0,cp:0,pres:0,lp:0,nw:0,ch:[0,0],gm:[0,0,0,0,0],sock:[null,null,null,null,null],tm:null,dug:0,opened:0,qd:[],mon:{},gear:{},eq:[null,null,null,null,null],gnew:0,name:'',m5:1,t:0,bank:IT.map(()=>0),mk:IT.map(()=>1),q:[]});
 let S=fresh(),amt=1,cps=0,hit=1,buff=null,tgt,dead=0,nextBoss=0,tab='skills';
 const has=id=>S.up.includes(id);
-const mult=()=>(1+S.orbs*.05)*(1+S.ach.length*.02)*(1+S.pets.length*.03)*(1+Object.keys(S.flags).length*.04)*(1+S.qp*.01)*(1+stars()*.01)*gsum('inc')*2**(S.zones-1);
+/* Worship: bury bones for levels, spend points on prayers, refill in a cemetery */
+let pr=null,wpAt=-1e9;
+const fNeed=l=>Math.round(5*(l-1)**2.05),faith=()=>{let l=Math.min(99,Math.floor((S.fxp/5)**(1/2.05))+1);while(l<99&&fNeed(l+1)<=S.fxp)l++;while(l>1&&fNeed(l)>S.fxp)l--;return l};
+const ph=()=>pr?pr.h:1,twice=()=>pr&&pr.d?2:1;
+const mult=()=>(1+(faith()-1)*.005)*(1+S.orbs*.05)*(1+S.ach.length*.02)*(1+S.pets.length*.03)*(1+Object.keys(S.flags).length*.04)*(1+S.qp*.01)*(1+stars()*.01)*gsum('inc')*2**(S.zones-1);
 const each=i=>SK[i].cps*2**TIER.filter((_,j)=>has('t'+i+'_'+j)).length*mult();
 function calc(){cps=SK.reduce((a,_,i)=>a+S.lv[i]*each(i),0);let c=1,o=0;CL.forEach((u,i)=>{if(has('c'+i))u[2]?o+=.02:c*=2});hit=(c*mult()+cps*(.05+o))*gsum('click')}
-const bm=()=>buff?buff.m:1,cm=()=>frenzy>performance.now()?15:1+combo/10,bh=()=>(buff?buff.m*buff.h:1)*cm();
+const bm=()=>buff?buff.m:1,cm=()=>frenzy>performance.now()?15:1+combo/10,bh=()=>(buff?buff.m*buff.h:1)*cm()*ph();
 let combo=0,frenzy=0,lastHit=0,shake=0,gob=null,nextGob=performance.now()+12000,bombs=[],BA=[],GX=100,GY=100,GB=2;
 const earn=n=>{S.coins+=n;S.run+=n;S.all+=n};
 const price=(i,n)=>SK[i].cost*1.15**S.lv[i]*(1.15**n-1)/.15;
@@ -665,8 +697,8 @@ function loot(g){const l=S.gear[g.id]||0;if(l>=11)return;S.gear[g.id]=l+1;if(!l)
 const piece=()=>pick(GI.filter(g=>g.z===S.zone&&g.s!=null));
 function gift(i){if(S.pets.includes(i))return;S.pets.push(i);if(S.pet<0)S.pet=i;calc();say(`Rare drop! ${PT[i][0]} the pet is now yours.`,'sys');setTimeout(()=>gz('gz on the pet!!','',pick(NM)),1200);jingle()}
 function kill(now){S.kills++;
- rain(tgt.boss?26:7);if(tgt.boss){bombs=[];shake=6;S.bank[5]+=2;drop(5,2);S.flags[tgt.id]=(S.flags[tgt.id]||0)+1;calc();if(R()<.1)gift(10);if(R()<.3)findMap();loot(piece());const x=GI.find(g=>g.b==tgt.id);if(x&&R()<.2)loot(x)}
- else{const mn=tgt.n.replace('Shiny ',''),mc=S.mon[mn]=(S.mon[mn]||0)+1,lk=gsum('luck');if(mc==10||mc==100||mc==1000){calc();say(`Monster log: ${mc.toLocaleString()} ${mn} beaten. New star!`,'sys')}const n=1+(R()*2|0);S.bank[tgt.k]+=n;drop(tgt.k,n);if(R()<lk/25)loot(piece());if(R()<lk/55)findMap();if(XMAS&&R()<lk/120)loot(gi('h'+(R()*6|0)));if(/Farmer/.test(tgt.n)&&R()<lk/20)loot(gi('x0'));if(tgt.shiny){S.bank[5]++;if(R()<1/8)gift(11)}if(R()<lk/(tgt.k==2?120:250))gift(tgt.k==2?Z[S.zone].p:tgt.k==3?14:8+tgt.k)}
+ rain(tgt.boss?26:7);if(tgt.boss){bombs=[];shake=6;S.bank[5]+=2*twice();S.bank[2]+=5*twice();drop(5,2*twice());S.flags[tgt.id]=(S.flags[tgt.id]||0)+1;calc();if(R()<.1)gift(10);if(R()<.3)findMap();loot(piece());const x=GI.find(g=>g.b==tgt.id);if(x&&R()<.2)loot(x)}
+ else{const mn=tgt.n.replace('Shiny ',''),mc=S.mon[mn]=(S.mon[mn]||0)+1,lk=gsum('luck');if(mc==10||mc==100||mc==1000){calc();say(`Monster log: ${mc.toLocaleString()} ${mn} beaten. New star!`,'sys')}const n=(1+(R()*2|0))*twice(),fa=faith();if(tgt.k==2&&S.zone==8&&fa>=35){S.bur+=n;fx.push({t:`+${n*14} XP`,x:28,y:GY-30,b:performance.now()});faithXP(n*14)}else{S.bank[tgt.k]+=n;drop(tgt.k,n)}if(fa>=9&&R()<1/30){S.bank[5]++;drop(5,1)}if(R()<lk/25)loot(piece());if(R()<lk/55)findMap();if(XMAS&&R()<lk/120)loot(gi('h'+(R()*6|0)));if(/Farmer/.test(tgt.n)&&R()<lk/20)loot(gi('x0'));if(tgt.shiny){S.bank[5]++;if(R()<1/8)gift(11)}if(R()<lk/(tgt.k==2?120:250))gift(tgt.k==2?Z[S.zone].p:tgt.k==3?14:8+tgt.k)}
 let g=(hit*8+cps*4)*bm();
  if(tgt.boss){S.boss++;const fl=!tgt.taken;g=(hit*60*bh()+cps*150)*(fl?1.5:1);if(fl)S.flaw++;say(`${tgt.n} is down!${fl?' Flawless, 50% extra!':''} You loot ${fmt(g)} coins.`,'sys');jingle();sched()}
  else if(tgt.shiny){S.shiny++;buff={end:now+25000,m:7,h:1,t:'7x income'};say(`${tgt.n}! Everything earns 7x for 25 seconds.`,'sys');jingle()}
@@ -749,13 +781,13 @@ const url=(k,ops)=>spr(k,ops,1.5).toDataURL();
 const icon=SK.map((s,i)=>url('ic'+i,s.ic));
 $('skl').innerHTML=SK.map((s,i)=>`<button class="row" id="s${i}"><img alt="" src="${icon[i]}"><b>${s.n}</b><em></em><small></small><i></i></button>`).join('');
 const row=(id,img,n,p,d)=>`<button class="row" id="${id}"><img alt="" src="${img}"><b>${n}</b><em>${p}</em><small>${d}</small></button>`;
-document.querySelectorAll('nav button').forEach((b,i)=>{const m=document.createElement('img');m.alt='';m.src=[url('n0',SK[16].ic),url('n1',SK[4].ic),url('n5',gIcon(0,0,0,'helm','#8a96a2')),url('nq',[['e',16,16,14,14,'#3f7fd6'],['e',16,15,7,7.4,W,1],['e',16,15,4,4.4,'#3f7fd6',1],['l',17,18,23,25,3,W]]),url('n2',SK[7].ic),url('n3',SK[12].ic),url('n4',[['r',6,3,20,26,'#8a3a2a'],['r',9,3,2,26,'#5e241c',1],['r',14,8,9,7,'#ffff9a',1],['r',8,27,18,2.4,'#efe6d0',1]])][i];b.prepend(m)});
+document.querySelectorAll('nav button').forEach((b,i)=>{const m=document.createElement('img');m.alt='';m.src=[url('n0',SK[16].ic),url('n1',SK[4].ic),url('n5',gIcon(0,0,0,'helm','#8a96a2')),url('nq',[['e',16,16,14,14,'#3f7fd6'],['e',16,15,7,7.4,W,1],['e',16,15,4,4.4,'#3f7fd6',1],['l',17,18,23,25,3,W]]),url('n2',SK[7].ic),url('nw',SK[10].ic),url('n3',SK[12].ic),url('n4',[['r',6,3,20,26,'#8a3a2a'],['r',9,3,2,26,'#5e241c',1],['r',14,8,9,7,'#ffff9a',1],['r',8,27,18,2.4,'#efe6d0',1]])][i];b.prepend(m)});
 const LOCK=url('lock',[['l',10,15,10,9,3,'#8a7070'],['l',22,15,22,9,3,'#8a7070'],['l',10,8,14,4,3,'#8a7070'],['l',22,8,18,4,3,'#8a7070'],['l',14,4,18,4,3,'#8a7070'],['r',6,14,20,15,'#a88a8a'],['e',16,20,2.2,2.2,'#4a3a3a',1],['r',15,20,2,5,'#4a3a3a',1]]);
 let sigM=null,sigU=null,sigT='',sigZ='',sigA='';
 const avail=()=>UP.filter(u=>!has(u.id)&&u.ok(S)).sort((a,b)=>a.cost-b.cost);
 const dis=(e,v)=>{const s=String(!!v);if(e.getAttribute('aria-disabled')!==s)e.setAttribute('aria-disabled',s)},set=(e,t)=>{if(e.textContent!==t)e.textContent=t};
 /* tabs show up when there is something in them */
-const TABS={tools:()=>avail().length>10,gear:()=>Object.keys(S.gear).length>0,market:()=>S.kills>=4||S.qp>0,bank:()=>S.kills>=12||S.sold>0,travel:()=>S.all>=6000||S.zones>1,me:()=>S.kills>=25||S.orbs>0};
+const TABS={tools:()=>avail().length>10,gear:()=>Object.keys(S.gear).length>0,market:()=>S.kills>=4||S.qp>0,bank:()=>S.kills>=12||S.sold>0,pray:()=>S.bank[2]>=10||S.fxp>0,travel:()=>S.all>=6000||S.zones>1,me:()=>S.kills>=25||S.orbs>0};
 const PARTS=[['h-jobs',()=>S.qd.length>0||S.qp>0],['h-ness',()=>S.zones>3],['h-mine',()=>S.lv[4]>0],['h-cook',()=>S.lv[3]>0],['h-of',()=>S.sold>0],['h-tr',()=>S.tm||S.dug>0||S.ch[0]+S.ch[1]>0],['h-gem',()=>S.bank[5]>=10||S.gm.some(n=>n)||S.sock.some(g=>g!=null)],['h-po',()=>S.lv[5]>0||S.brews>0]];
 let quiet=1;
 function unlock(){for(const k in TABS){const b=$('t-'+k);let on=S.ui.includes(k);if(k=='tools')on=TABS.tools();else if(!on&&TABS[k]()){S.ui.push(k);on=true;if(!quiet){b.classList.add('new');setTimeout(()=>b.classList.remove('new'),4000);say(`New tab: ${b.title}!`,'sys')}}if(b.hidden===on){b.hidden=!on;if(!on&&tab==k)$('t-skills').click()}}
@@ -766,6 +798,7 @@ function goal(){const q=QU.map((q,i)=>i).find(qReady);
  if(S.tm)return tmHere()?'click the red X to dig up your treasure':`follow your treasure map to ${tmName()}`;
  if(S.ch[0]+S.ch[1])return'open your chest in the Bank tab';
  if(q!=null)return`hand in the quest ${QU[q][0]}`;
+ if(!S.fxp&&S.bank[2]>=10&&S.kills>40)return'bury your bones in the Worship tab';
  if(!S.lv[1])return`train Fishing (${fmt(price(1,1))} coins)`;
  if(!S.up.length)return'buy your first tool, at the top of Skills';
  if(!S.qd.length)return'talk to someone with a yellow ! over their head';
@@ -784,8 +817,10 @@ function paint(){stats();unlock();
  if(tab=='bank')vault();
  set($('gn'),String(S.gnew||''));
  if(tab=='gear')gearPane();
+ set($('wn'),S.stn&&S.std!=today()?'!':'');
+ if(tab=='pray')worship();
  if(tab=='travel'){const g=S.zones+'|'+S.zone;if(g!==sigZ){sigZ=g;$('travel').innerHTML='<h2>Areas</h2><p>Every new area doubles everything you earn, for good. Once unlocked, you can walk back for free.</p>'+Z.slice(0,S.zones+1).map((z,i)=>row('z'+i,url('zm'+i,MOB[z.m]),z.n,i==S.zone?'Here':i<S.zones?'Go':fmt(z.cost),i<S.zones?TN(z):'New area. Doubles all income.')).join('');$('z'+S.zone).classList.add('here')}if(S.zones<Z.length)dis($('z'+S.zones),Z[S.zones].cost>S.coins)}
- if(tab=='me'){const o=orbGain();set($('rbt'),`Start over with no coins, skills, tools, items or areas, and gain orbs. You keep pets, flags, quest points and the log. Each orb adds 5% to all income forever. You have ${S.orbs}. `+(o?`Rebirth now for ${o} more.`:`Next orb at ${fmt((S.orbs+1)**3*1e9)} lifetime coins.`));$('rb').disabled=!o;
+ if(tab=='me'){const o=orbGain();set($('rbt'),`Start over with no coins, skills, tools, items or areas, and gain orbs. You keep pets, flags, quest points, faith and the log. Each orb adds 5% to all income forever. You have ${S.orbs}. `+(o?`Rebirth now for ${o} more.`:`Next orb at ${fmt((S.orbs+1)**3*1e9)} lifetime coins.`));$('rb').disabled=!o;
   const st=[['Lifetime coins',fmt(S.all)],['Total level',S.lv.reduce((a,b)=>a+b)],['Hits',S.hits.toLocaleString()],['Targets beaten',S.kills.toLocaleString()],['Bosses beaten',S.boss],['Shinies',S.shiny],['Income bonus','x'+mult().toFixed(2)]];{const g=JSON.stringify(S.mon)+S.zones;if(g!==sigM){sigM=g;set($('mln'),stars()+'/'+ML.length*3);$('ml').innerHTML=ML.filter(a=>a[2]<S.zones).map((a,i)=>{const n=S.mon[a[0]]||0;return`<div class="${n?'':'no'}"><img alt="" src="${url('ml'+a[0],a[1])}">${n?a[0]:'???'}<small>${n.toLocaleString()} ${'\u2605'.repeat(star(n))}</small></div>`}).join('')}}
   const g=S.ach+'|'+S.pets+'|'+S.pet+JSON.stringify(S.flags);$('st').innerHTML=st.map(a=>`<dt>${a[0]}</dt><dd>${a[1]}</dd>`).join('');if(g!==sigA){sigA=g;$('pt').innerHTML=PT.map((p,i)=>S.pets.includes(i)?`<button data-i="${i}" aria-pressed="${S.pet===i}"><img alt="" src="${url('pt'+i,p[1])}">${p[0]}</button>`:`<div class="no"><img alt="" src="${url('pt'+i,p[1])}">${p[2]}</div>`).join('');$('fl').innerHTML=BO.map((b,i)=>`<div class="${S.flags[b[1]]?'':'no'}"><img alt="" src="${url('fl'+i,MOB[b[1]])}">${S.flags[b[1]]?b[0]+' x'+S.flags[b[1]]:Z[ZB.findIndex(z=>z.includes(i))].n}</div>`).join('');$('log').innerHTML=AC.map((a,i)=>`<div class="${S.ach.includes(i)?'got':''}"><b>${a[0]}</b>${a[1]}</div>`).join('')}}
 }
@@ -865,9 +900,12 @@ $('amt').addEventListener('click',e=>{const n=e.target.dataset.n;if(n==null)retu
 const amts=()=>document.querySelectorAll('#amt button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.n===amt)));amts();
 document.querySelector('nav').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;tab=b.dataset.t;setTimeout(()=>tip(null),1);document.querySelectorAll('nav button').forEach(x=>x.setAttribute('aria-selected',String(x===b)));document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id===tab));paint()});
 const sure=(b,f)=>{const t=b.textContent;let on=0;b.addEventListener('click',()=>{if(on){on=0;b.textContent=t;f()}else{on=1;b.textContent='Press again to confirm';setTimeout(()=>{on=0;b.textContent=t},4000)}})};
-function restart(n){S=n;buff=null;tgt=null;mapI=0;bombs=[];gob=null;combo=frenzy=0;dead=0;fx.length=0;folk=[];calc();go(S.zone);crew();sched();save();cloud();paint()}
-sure($('rb'),()=>{const o=orbGain();if(!o)return;const k={...fresh(),era:S.era,all:S.all,hits:S.hits,kills:S.kills,boss:S.boss,shiny:S.shiny,ach:S.ach,pets:S.pets,pet:S.pet,flags:S.flags,qp:S.qp,sold:S.sold,brews:S.brews,weak:S.weak,thief:S.thief,flaw:S.flaw,ob:S.ob,on:S.on,cb:S.cb,cn:S.cn,cp:S.cp,pres:S.pres,lp:S.lp,nw:S.nw,ch:S.ch,gm:S.gm,sock:S.sock,dug:S.dug,opened:S.opened,qd:S.qd,mon:S.mon,gear:S.gear,eq:S.eq,gnew:S.gnew,name:S.name,t:S.t,orbs:S.orbs+o,ui:S.ui,mute:S.mute};restart(k);say(`You are reborn with ${k.orbs} orbs.`,'sys');jingle()});
+function restart(n){S=n;buff=null;pr=null;tgt=null;mapI=0;bombs=[];gob=null;combo=frenzy=0;dead=0;fx.length=0;folk=[];calc();go(S.zone);crew();sched();save();cloud();paint()}
+sure($('rb'),()=>{const o=orbGain();if(!o)return;const k={...fresh(),era:S.era,all:S.all,hits:S.hits,kills:S.kills,boss:S.boss,shiny:S.shiny,ach:S.ach,pets:S.pets,pet:S.pet,flags:S.flags,qp:S.qp,sold:S.sold,brews:S.brews,weak:S.weak,thief:S.thief,flaw:S.flaw,fxp:S.fxp,wp:S.wp,bur:S.bur,stn:S.stn,std:S.std,ob:S.ob,on:S.on,cb:S.cb,cn:S.cn,cp:S.cp,pres:S.pres,lp:S.lp,nw:S.nw,ch:S.ch,gm:S.gm,sock:S.sock,dug:S.dug,opened:S.opened,qd:S.qd,mon:S.mon,gear:S.gear,eq:S.eq,gnew:S.gnew,name:S.name,t:S.t,orbs:S.orbs+o,ui:S.ui,mute:S.mute};restart(k);say(`You are reborn with ${k.orbs} orbs.`,'sys');jingle()});
 sure($('wipe'),()=>{restart({...fresh(),era:S.era+1,mute:S.mute});say('Save deleted. Welcome to Everbrook.','sys')});
+$('bury').addEventListener('click',()=>bury(1e9));$('bury10').addEventListener('click',()=>bury(10));$('prs').addEventListener('click',e=>{const b=e.target.closest('.row');if(b)cast(+b.id.slice(1))});
+$('fix').addEventListener('click',()=>{const n=STAT[S.stn];if(!n||S.bank[1]<n[1])return;S.bank[1]-=n[1];S.stn++;say(`You repair the ${n[0]} statue. You can pray there every day.`,'sys');bought()});
+$('kneel').addEventListener('click',()=>{if(!S.stn||S.std==today())return;S.std=today();S.bank[2]+=S.stn*5;say(`You pray at your statues for ${statXP()} XP.`,'sys');faithXP(statXP());bought()});
 $('nx').addEventListener('click',()=>{if(NG||tgt&&tgt.boss)return;walk();spawn()});
 $('nm').addEventListener('input',e=>{S.name=e.target.value.slice(0,14);save()});
 const enc=o=>btoa(unescape(encodeURIComponent(JSON.stringify(o)))),dec=t=>JSON.parse(decodeURIComponent(escape(atob(t.replace(/\s/g,'')))));
@@ -885,7 +923,7 @@ let busy=0;async function cloud(){if(!doc||busy)return;busy=1;try{await doc.set(
 /* a save can come from anywhere, so every field is checked before it is used */
 function clean(d){const f=fresh(),o={};if(!d||typeof d!='object')return f;const num=v=>typeof v!='boolean'&&Number.isFinite(+v)?+v:0,map=(m,ok)=>{const q={};for(const k of Object.keys(m&&typeof m=='object'?m:{}))if(ok(k)&&num(m[k])>0)q[k]=num(m[k]);return q};
  for(const k in f){const v=d[k];if(v===undefined)continue;if(typeof f[k]=='number')o[k]=k=='pet'?Math.floor(Number.isFinite(+v)?+v:-1):Math.max(0,num(v));else if(typeof f[k]=='boolean')o[k]=!!v;else if(Array.isArray(f[k]))o[k]=Array.isArray(v)?v:f[k];else o[k]=v}
- for(const k of['zones','zone','qp','orbs'])if(k in o)o[k]=Math.floor(o[k]);
+ for(const k of['zones','zone','qp','orbs','stn','wp'])if(k in o)o[k]=Math.floor(o[k]);
  for(const k of['lv','bank','mk','ch','gm'])if(o[k])o[k]=o[k].map(num);for(const k of['ach','pets','qd'])if(o[k])o[k]=[...new Set(o[k].filter(Number.isInteger))];
  if(o.ach)o.ach=o.ach.filter(i=>AC[i]);if(o.pets)o.pets=o.pets.filter(i=>PT[i]);if(o.up)o.up=[...new Set(o.up)].filter(u=>UP.some(x=>x.id===u));if(o.ui)o.ui=o.ui.filter(u=>TABS[u]);
  if(d.gear)o.gear=map(d.gear,k=>!!gi(k));o.mon=map(d.mon,k=>ML.some(a=>a[0]==k));o.flags=map(d.flags,k=>BO.some(b=>b[1]==k));o.q=[];o.tm=Array.isArray(d.tm)?d.tm.slice(0,3).map(num):null;o.name=typeof d.name=='string'?d.name.slice(0,20):'';o.m5=d.m5?1:0;if(!o.mk||o.mk.length!=IT.length)delete o.mk;return o}
@@ -900,7 +938,7 @@ function tick(){const n=Date.now(),dt=Math.min(43200,Math.max(0,(n-last)/1000)),
  [1,5].forEach((k,j)=>{if(S.lv[k]){fr[j]+=Math.min(dt,3600)/10;const w=Math.floor(fr[j]);fr[j]-=w;S.bank[3+j]+=w}});
  for(let k=0;k<4;k++)if(!OF[k]||now>OF[k].end)OF[k]=newOffer();
  if(now>mkAt){mkAt=now+8000;S.mk=S.mk.map(m=>Math.min(2,Math.max(.5,m+(1-m)*.08+(R()-.5)*.42)))}
- if(buff&&now>buff.end)buff=null;set($('buff'),buff?`${buff.t}, ${Math.ceil((buff.end-now)/1000)}s`:'');
+ if(buff&&now>buff.end)buff=null;if(pr&&now>pr.end)pr=null;set($('buff'),[buff,pr].filter(Boolean).map(b=>`${b.t}, ${Math.ceil((b.end-now)/1000)}s`).join(' + '));
  if(tgt&&tgt.boss&&!tgt.gone&&now>tgt.end){say(`${tgt.n} got bored and left.`,'bad');bombs=[];spawn();sched()}
  if(!NG&&!gob&&now>nextGob&&!document.hidden){const d=R()<.5?1:-1;gob={d,x:d>0?-15:VW+15,y:CY+(R()<.5?-VH*.16:VH*.2)}}
  if(tgt&&!tgt.boss&&!tgt.gone&&!NG&&now>nextBoss&&!document.hidden)boss();
