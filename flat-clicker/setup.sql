@@ -1,0 +1,127 @@
+-- Flat Clicker: run once in Supabase (same project as Idle MMO).
+-- SQL Editor -> New query -> paste all of this -> Run. Safe to run again.
+-- It only adds things that start with flat_clicker_. Idle MMO and the art wall are not touched.
+
+-- 1) Saves: each player can only read and write their own
+create table if not exists public.flat_clicker_saves (
+  user_id    uuid primary key references auth.users(id) on delete cascade,
+  data       jsonb       not null default '{}'::jsonb,
+  updated_at timestamptz not null default now(),
+  constraint flat_clicker_save_size check (pg_column_size(data) < 100000)
+);
+alter table public.flat_clicker_saves enable row level security;
+drop policy if exists "fc own select" on public.flat_clicker_saves;
+drop policy if exists "fc own insert" on public.flat_clicker_saves;
+drop policy if exists "fc own update" on public.flat_clicker_saves;
+create policy "fc own select" on public.flat_clicker_saves for select to authenticated using (auth.uid() = user_id);
+create policy "fc own insert" on public.flat_clicker_saves for insert to authenticated with check (auth.uid() = user_id);
+create policy "fc own update" on public.flat_clicker_saves for update to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id);
+revoke all on public.flat_clicker_saves from anon, authenticated;
+grant select, insert, update on public.flat_clicker_saves to authenticated;
+
+-- 2) Players (hiscores + who is online), chat and bans: nobody touches these directly, only through the functions below
+create table if not exists public.flat_clicker_players (
+  user_id  uuid primary key references auth.users(id) on delete cascade,
+  username text             not null,
+  level    integer          not null default 0,
+  coins    double precision not null default 0,
+  bosses   integer          not null default 0,
+  quests   integer          not null default 0,
+  zone     integer          not null default 0,
+  pet      integer          not null default -1,
+  look     jsonb            not null default '[]'::jsonb,
+  seen_at  timestamptz      not null default now()
+);
+create index if not exists flat_clicker_players_seen_idx on public.flat_clicker_players (seen_at desc);
+create table if not exists public.flat_clicker_chat (
+  id         bigint generated always as identity primary key,
+  user_id    uuid        not null references auth.users(id) on delete cascade,
+  username   text        not null,
+  body       text        not null check (char_length(body) between 1 and 80),
+  created_at timestamptz not null default now()
+);
+create index if not exists flat_clicker_chat_user_idx on public.flat_clicker_chat (user_id, created_at desc);
+create table if not exists public.flat_clicker_bans (
+  user_id uuid primary key references auth.users(id) on delete cascade
+);
+alter table public.flat_clicker_players enable row level security;
+alter table public.flat_clicker_chat    enable row level security;
+alter table public.flat_clicker_bans    enable row level security;
+revoke all on public.flat_clicker_players, public.flat_clicker_chat, public.flat_clicker_bans from anon, authenticated;
+
+-- The name comes from the login itself (u_<name>@...), because players can edit their own profile data.
+-- The profile is only used for upper/lower case, and only when it is the same name.
+create or replace function public.flat_clicker_name() returns text
+language sql stable security definer set search_path = '' as $$
+  select case when lower(raw_user_meta_data->>'username') = n then raw_user_meta_data->>'username' else n end
+  from (select raw_user_meta_data, left(regexp_replace(split_part(lower(email), '@', 1), '^u_', ''), 20) as n
+        from auth.users where id = auth.uid()) u
+$$;
+
+-- Turns anything the browser sends into a safe number
+create or replace function public.flat_clicker_num(v jsonb, top double precision) returns double precision
+language sql immutable set search_path = '' as $$
+  select case when jsonb_typeof(v) = 'number' then greatest(0, least(top, (v #>> '{}')::numeric::double precision)) else 0 end
+$$;
+
+-- 3) Called every few seconds: "I am here", and get back who else is, plus new chat
+create or replace function public.flat_clicker_sync(p jsonb, after_id bigint default 0) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); nm text; lk jsonb; res jsonb;
+begin
+  if me is null then raise exception 'Not logged in'; end if;
+  if exists (select 1 from public.flat_clicker_bans where user_id = me) then raise exception 'You are banned from playing online'; end if;
+  nm := public.flat_clicker_name();
+  lk := case when jsonb_typeof(p->'look') = 'array' and pg_column_size(p->'look') < 200 then p->'look' else '[]'::jsonb end;
+  insert into public.flat_clicker_players as t (user_id, username, level, coins, bosses, quests, zone, pet, look, seen_at)
+  values (me, nm,
+    public.flat_clicker_num(p->'level', 1000000)::int, public.flat_clicker_num(p->'coins', 1e300),
+    public.flat_clicker_num(p->'bosses', 100000000)::int, public.flat_clicker_num(p->'quests', 1000)::int,
+    public.flat_clicker_num(p->'zone', 100)::int,
+    case when jsonb_typeof(p->'pet') = 'number' and (p->>'pet')::numeric >= 0 then public.flat_clicker_num(p->'pet', 1000)::int else -1 end,
+    lk, now())
+  on conflict (user_id) do update set username = excluded.username, level = excluded.level, coins = excluded.coins,
+    bosses = excluded.bosses, quests = excluded.quests, zone = excluded.zone, pet = excluded.pet, look = excluded.look, seen_at = now()
+    where t.seen_at < now() - interval '2 seconds';
+  select jsonb_build_object(
+    'online', (select count(*) from public.flat_clicker_players where seen_at > now() - interval '25 seconds'),
+    'players', coalesce((select jsonb_agg(jsonb_build_object('id', left(md5(q.user_id::text), 12), 'name', q.username, 'level', q.level, 'look', q.look, 'pet', q.pet))
+      from (select * from public.flat_clicker_players where seen_at > now() - interval '25 seconds' and user_id <> me
+            order by (zone = public.flat_clicker_num(p->'zone', 100)::int) desc, seen_at desc limit 8) q), '[]'::jsonb),
+    'chat', coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'name', c.username, 'body', c.body) order by c.id)
+      from (select * from public.flat_clicker_chat where id > after_id order by id desc limit 15) c), '[]'::jsonb)
+  ) into res;
+  return res;
+end $$;
+
+-- 4) Send a chat line: one every 2 seconds, 80 characters
+create or replace function public.flat_clicker_say(body text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := auth.uid(); t text := btrim(regexp_replace(coalesce(body, ''), '[[:cntrl:]]+', ' ', 'g'));
+begin
+  if me is null then raise exception 'Not logged in'; end if;
+  if exists (select 1 from public.flat_clicker_bans where user_id = me) then raise exception 'You are banned from playing online'; end if;
+  if t = '' then return; end if;
+  perform pg_advisory_xact_lock(hashtext('fc' || me::text));
+  if exists (select 1 from public.flat_clicker_chat where user_id = me and created_at > now() - interval '2 seconds') then
+    raise exception 'Slow down a little';
+  end if;
+  insert into public.flat_clicker_chat (user_id, username, body) values (me, public.flat_clicker_name(), left(t, 80));
+  delete from public.flat_clicker_chat where id < (select max(id) - 500 from public.flat_clicker_chat);
+end $$;
+
+-- 5) Hiscores: anyone can look, even without logging in
+create or replace function public.flat_clicker_hiscores(kind text default 'level') returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object('name', q.username, 'score', q.score) order by q.score desc, q.username), '[]'::jsonb)
+  from (select username, case kind when 'coins' then coins when 'bosses' then bosses when 'quests' then quests else level end as score
+        from public.flat_clicker_players p
+        where not exists (select 1 from public.flat_clicker_bans b where b.user_id = p.user_id)
+        order by 2 desc, 1 limit 25) q
+$$;
+
+revoke all on function public.flat_clicker_name(), public.flat_clicker_num(jsonb, double precision), public.flat_clicker_sync(jsonb, bigint),
+  public.flat_clicker_say(text), public.flat_clicker_hiscores(text) from public, anon, authenticated;
+grant usage on schema public to anon, authenticated;
+grant execute on function public.flat_clicker_sync(jsonb, bigint), public.flat_clicker_say(text) to authenticated;
+grant execute on function public.flat_clicker_hiscores(text) to anon, authenticated;
