@@ -84,11 +84,17 @@
     try { await authed('/rest/v1/rpc/flat_clicker_say', { body: { body: text } }); busy = false; sync(); }
     catch (e) { G.say(friendly(e), 'bad'); }
   };
+  /* world boss: send my damage, get back everyone's */
+  G.raid = async hits => {
+    try { const r = await authed('/rest/v1/rpc/flat_clicker_raid', { body: { hits } }); G.raidMsg = ''; return r; }
+    catch (e) { if (e.status === 404) G.raidMsg = 'World bosses need the newest flat-clicker/setup.sql run in Supabase.'; throw e; }
+  };
   G.changed = () => push();
   async function start() {
     await pickSave();
     G.online(true); G.name(A.user); label();
     G.say('You are online as ' + A.user + '. Other players here are real people.', 'sys');
+    G.raid(0).then(G.raidState).catch(() => {});
     sync(); push(); setTimeout(() => { loadedAt = 0; if (document.getElementById('me').classList.contains('on')) scores(); }, 1200); clearInterval(timer);
     timer = setInterval(() => { sync(); if (Date.now() - savedAt > 45000) push(); }, 5000);
   }
@@ -134,7 +140,7 @@
   function label() { const on = !!A.user && G.on; b1.textContent = on ? 'Log out' : 'Log in'; b2.textContent = on ? 'Log out' : 'Log in or sign up'; who.textContent = on ? 'You are logged in as ' + A.user + '.' : 'Log in to save to your account, chat and play with other people.'; }
 
   /* ---------- hiscores ---------- */
-  const list = el('ol'), kinds = [['level', 'Level'], ['coins', 'Coins'], ['bosses', 'Bosses'], ['quests', 'Quests'], ['mine', 'Ore rush'], ['cook', 'Kitchen rush']]; let kind = 'level', loadedAt = 0;
+  const list = el('ol'), kinds = [['level', 'Level'], ['coins', 'Coins'], ['bosses', 'Bosses'], ['quests', 'Quests'], ['mine', 'Ore rush'], ['cook', 'Kitchen rush'], ['raids', 'World bosses']]; let kind = 'level', loadedAt = 0;
   const btns = kinds.map(([k, t]) => el('button', { className: 'btn', textContent: t, onclick: () => { kind = k; scores(); } }));
   const short = n => { n = +n || 0; if (n < 1e4) return Math.floor(n).toLocaleString(); const u = ['', 'k', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'], e = Math.floor(Math.log10(n) / 3 + 1e-9); return e < u.length ? (n / 10 ** (e * 3)).toFixed(2) + u[e] : n.toExponential(2); };
   async function scores() {
@@ -142,9 +148,9 @@
     try {
       const want = kind, rows = await http('/rest/v1/rpc/flat_clicker_hiscores', { body: { kind } });
       if (want !== kind) return;
-      if ((kind === 'mine' || kind === 'cook') && rows.length && rows[0].kind !== kind) throw new Error('This board needs the newest flat-clicker/setup.sql run in Supabase.');
+      if (['mine', 'cook', 'raids'].includes(kind) && rows.length && rows[0].kind !== kind) throw new Error('This board needs the newest flat-clicker/setup.sql run in Supabase.');
       list.replaceChildren(...rows.map((r, i) => el('li', { className: r.name === A.user ? 'me' : '' }, el('b', { textContent: i + 1 }), el('span', { textContent: r.name }), el('b', { textContent: short(r.score) }))));
-      if (!rows.length) list.replaceChildren(el('li', { textContent: kind === 'mine' || kind === 'cook' ? 'No scores yet. Log in, then play it from the Quests tab.' : 'Nobody yet. Log in to be the first.' }));
+      if (!rows.length) list.replaceChildren(el('li', { textContent: ['mine', 'cook', 'raids'].includes(kind) ? 'No scores yet. Log in, then play it from the Quests tab.' : 'Nobody yet. Log in to be the first.' }));
     } catch (e) { list.replaceChildren(el('li', { textContent: friendly(e) })); }
   }
   document.getElementById('me').prepend(el('div', { id: 'hs' }, el('h2', { textContent: 'Account' }), who, b2, el('h2', { textContent: 'Hiscores' }), ...btns, list));
