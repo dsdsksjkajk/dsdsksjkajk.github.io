@@ -19,8 +19,8 @@ It uses the **same Supabase project and the same logins as Idle MMO**, so there 
     </li>
 ```
 
-## Already set up before 24 Dec 2026, 19:30?
-Run `flat-clicker/setup.sql` again. It keeps everyone's progress and scores, adds the Ore rush and Kitchen rush hiscores, and makes sure names can't be faked.
+## Already set up before 25 Dec 2026?
+Run `flat-clicker/setup.sql` again. It keeps everyone's progress and scores, adds the Ore rush and Kitchen rush hiscores and the world boss, and makes sure names can't be faked.
 
 ## Bringing your save over from Claude
 In the Claude version: **Log tab -> Move your save -> Copy my code**. In the website version: paste it in the same place and press **Load this code**.
