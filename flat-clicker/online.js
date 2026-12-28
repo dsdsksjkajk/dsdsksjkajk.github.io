@@ -105,7 +105,7 @@
     '#fcd{border:1px solid #6b6b6b;border-radius:8px;background:#1c1c1c;color:#fff;padding:18px;width:min(340px,calc(100vw - 32px));font:400 16px/1.4 "Courier New",monospace}#fcd::backdrop{background:#000a}' +
     '#fcd h2{margin:0 0 6px;font-size:20px;color:#ffff45}#fcd p{margin:0 0 12px;font-size:14px;color:#c6c6c6}#fcd label{display:block;margin-bottom:10px;font-size:14px}#fcd input{display:block;width:100%;min-height:44px;margin-top:4px;padding:6px 10px;border:1px solid #6b6b6b;border-radius:4px;background:#fff;color:#111;font:400 16px Arial,sans-serif}' +
     '#fcd button{min-height:44px;width:100%;margin-top:8px;border:1px solid #6b6b6b;border-radius:5px;background:#2b2b2b;color:#fff;font:700 16px "Courier New",monospace}#fcd .go{background:#2f7d2b;border-color:#6fcf5a}#fcd .msg{color:#ff8a7a;min-height:20px;margin:8px 0 0}' +
-    '#hs ol{list-style:none;margin:0 0 12px;padding:0}#hs li{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:6px;padding:5px 8px;font-size:16px}#hs li:nth-child(odd){background:#e0e0e0}#hs li.me{background:#bfe5ad}#hs li b{font-family:"Courier New",monospace}#hs [aria-pressed=true]{background:#2f7d2b;color:#fff}' }));
+    '.board ol{list-style:none;margin:0 0 12px;padding:0}.board li{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:6px;padding:5px 8px;font-size:16px}.board li:nth-child(odd){background:#e0e0e0}.board li.me{background:#bfe5ad}.board li b{font-family:"Courier New",monospace}.board [aria-pressed=true]{background:#2f7d2b;color:#fff}#hsd{border:0;border-radius:8px;background:#fcebd9;color:#111;padding:14px;width:min(420px,calc(100vw - 24px));max-height:calc(100dvh - 40px);overflow:auto}#hsd::backdrop{background:#000a}#hsd h2{margin:0 0 8px}#hsd .board .btn{margin:0 6px 6px 0}#hsd ol{margin-top:6px}#hsd>.btn{width:100%}#bar{gap:clamp(10px,1.6vw,36px)}#bar>*{flex:none}#bar #fchs{margin-left:auto;color:#ffff45}#bar #fclog{margin-left:0}@media(max-width:1600px){#bar #tm{display:none}}@media(max-width:1200px){#bar #pl{display:none}}@media(max-width:1260px){#bar a:nth-of-type(2){display:none}}@media(max-width:860px){#bar a{display:none}}@media(max-width:780px){#bar #who{display:none}}#fchp{display:none}@media(max-width:640px){#fchp{display:block;position:absolute;z-index:3;left:12px;top:74px;padding:9px 7px;border:1px solid #6b6b6b;border-radius:3px;background:#000a;color:#fff;font:700 14px "Courier New",monospace}}' }));
   let mode = 'login';
   const user = el('input', { id: 'fcu', autocomplete: 'username', maxLength: 20, required: true }), pass = el('input', { id: 'fcp', type: 'password', maxLength: 72, required: true });
   const title = el('h2'), go = el('button', { className: 'go', type: 'submit' }), swap = el('button', { type: 'button' }), msg = el('p', { className: 'msg' });
@@ -153,7 +153,16 @@
       if (!rows.length) list.replaceChildren(el('li', { textContent: ['mine', 'cook', 'raids'].includes(kind) ? 'No scores yet. Log in, then play it from the Quests tab.' : 'Nobody yet. Log in to be the first.' }));
     } catch (e) { list.replaceChildren(el('li', { textContent: friendly(e) })); }
   }
-  document.getElementById('me').prepend(el('div', { id: 'hs' }, el('h2', { textContent: 'Account' }), who, b2, el('h2', { textContent: 'Hiscores' }), ...btns, list));
+  const board = el('div', { className: 'board' }, el('h2', { textContent: 'Hiscores' }), ...btns, list);
+  document.getElementById('me').prepend(el('div', { id: 'hs' }, el('h2', { textContent: 'Account' }), who, b2, board));
+  /* the same board also opens from the top bar, so new players can see it before the Log tab exists */
+  const home = document.getElementById('hs'), hx = el('button', { className: 'btn big', textContent: 'Close', onclick: () => hd.close() }), hd = el('dialog', { id: 'hsd' }, hx);
+  hd.setAttribute('aria-label', 'Hiscores'); document.body.append(hd);
+  hd.addEventListener('close', () => home.append(board)); hd.addEventListener('click', e => { if (e.target === hd) hd.close(); });
+  const show = () => { hd.prepend(board); hd.showModal(); scores(); };
+  b1.before(el('button', { id: 'fchs', textContent: 'Hiscores', onclick: show }));
+  /* phones have no top bar, so it sits under Next map there */
+  const ph = el('button', { id: 'fchp', textContent: 'Hiscores', onclick: show }); ph.addEventListener('pointerdown', e => e.stopPropagation()); document.getElementById('world').append(ph);
   document.getElementById('t-me').addEventListener('click', () => { if (Date.now() - loadedAt > 15000) scores(); });
 
   addEventListener('visibilitychange', () => { if (document.hidden) push(true); else if (G.on) sync(); });
